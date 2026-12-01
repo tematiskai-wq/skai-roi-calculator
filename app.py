@@ -627,11 +627,11 @@ with st.sidebar.expander("Сохранение и загрузка параме�
                 scenario.clear()
                 scenario.update(loaded)
                 st.session_state["last_loaded_config"] = file_bytes
-                if st.session_state["direct_calculator"]:
-                    st.success("Сценарий загружен. Проверьте параметры в боковой панели.")
-                else:
+                if not st.session_state["direct_calculator"] and st.session_state["wizard_step"] < RESULT_STEP:
                     st.session_state["wizard_step"] = 0
                     st.success("Сценарий загружен. Проверьте данные в мастере.")
+                else:
+                    st.success("Сценарий загружен. Проверьте параметры в боковой панели.")
     export_payload = {"version": "1.5", "money_currency": "RUB", "settings": scenario.copy()}
     st.download_button(
         label="Скачать сценарий (.json)",
@@ -646,14 +646,15 @@ direct_calculator = st.session_state["direct_calculator"]
 in_wizard = not direct_calculator and active_step < RESULT_STEP
 main = st.container(key="skai-wizard") if in_wizard else st
 main.title("Платформа SKAI: Калькулятор TCO и ROI")
-if direct_calculator:
+if not in_wizard:
     input_step = st.sidebar.selectbox(
         "Раздел настроек", range(RESULT_STEP), format_func=lambda index: WIZARD_STEPS[index][0],
         key="calculator_section",
     )
     input_container = st.sidebar
     st.caption("Меняйте параметры в боковой панели. Результаты пересчитываются автоматически.")
-    if st.button("Пройти мастер", key="wizard_resume"):
+    if st.button("Пройти мастер" if direct_calculator else "Пройти мастер заново",
+                 key="wizard_resume" if direct_calculator else "wizard_edit"):
         st.session_state["direct_calculator"] = False
         st.session_state["wizard_step"] = 0
         st.rerun()
@@ -962,17 +963,12 @@ if in_wizard:
             st.rerun()
     st.stop()
 
-if not direct_calculator and st.button("Изменить данные парка и настройки", key="wizard_edit"):
-    st.session_state["wizard_step"] = 0
-    st.rerun()
-
-if direct_calculator:
-    if total_fleet_size == 0:
-        st.warning("В разделе «Состав парка» укажите количество хотя бы для одного типа ТС.")
-        st.stop()
-    if uncovered_modules:
-        st.warning(f"В разделе «Модули» выберите группы ТС для модулей: {', '.join(uncovered_modules)}.")
-        st.stop()
+if total_fleet_size == 0:
+    st.warning("В разделе «Состав парка» укажите количество хотя бы для одного типа ТС.")
+    st.stop()
+if uncovered_modules:
+    st.warning(f"В разделе «Модули» выберите группы ТС для модулей: {', '.join(uncovered_modules)}.")
+    st.stop()
 
 modules_payload = {
     name: {"capex": raw["capex"], "opex": raw["opex"], "direct": 0.0,
@@ -1209,8 +1205,14 @@ comparison_tab, threshold_tab, pilot_tab = st.tabs(
 
 with comparison_tab:
     st.caption("Выберите группы ТС, стоимость и базовую эффективность в разделе «Модули».")
-    video_horizon = scenario_widget(st.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1)
-    sensitivity = scenario_widget(st.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5) / 100
+    video_horizon = scenario_widget(
+        st.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1,
+        help="Период, за который складываются экономия и затраты. Этот же период используется для расчёта порога окупаемости.",
+    )
+    sensitivity = scenario_widget(
+        st.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5,
+        help="П. п. — процентные пункты. При базовой эффективности 70% и отклонении 20 п. п. сценарии составят 50%, 70% и 90%. Диапазон ограничен 0–100%.",
+    ) / 100
 
     video_capex = video_settings["capex"]
     video_opex = video_settings["opex"]
@@ -1245,8 +1247,14 @@ with comparison_tab:
         st.info("Выберите хотя бы одну группу с ненулевым количеством ТС.")
     else:
         capex_col, opex_col = st.columns(2)
-        capex_col.metric("Дополнительные стартовые затраты", f"{fmt(video_capex)} {curr_symbol}")
-        opex_col.metric("Дополнительные расходы в месяц", f"{fmt(video_opex)} {curr_symbol}")
+        capex_col.metric(
+            "Дополнительные стартовые затраты", f"{fmt(video_capex)} {curr_symbol}",
+            help="Разовые вложения в видеоаналитику по всем выбранным для оснащения ТС.",
+        )
+        opex_col.metric(
+            "Дополнительные расходы в месяц", f"{fmt(video_opex)} {curr_symbol}",
+            help="Суммарная ежемесячная абонентская плата за видеоаналитику по выбранным ТС.",
+        )
         st.caption(
             f"Остальные модули и состав парка одинаковы. В расчёте используется режим «{mode_title}». "
             "Если выбран скоринг, видеоаналитика влияет только на остаточный риск после скоринга."
@@ -1276,7 +1284,26 @@ with comparison_tab:
                 change_column: fmt(incremental_net),
                 "Окупаемость видеоаналитики": f"{video_payback:.1f} мес." if math.isfinite(video_payback) else "Не окупается",
             })
-        st.dataframe(pd.DataFrame(comparison_rows), hide_index=True, width="stretch")
+        st.dataframe(
+            pd.DataFrame(comparison_rows), hide_index=True, width="stretch",
+            column_config={
+                "Сценарий": st.column_config.Column(
+                    help="Строка «Без видеоаналитики» служит точкой сравнения. В остальных строках меняется предполагаемая эффективность видеоаналитики.",
+                ),
+                "Эффективность на контролируемые ДТП": st.column_config.Column(
+                    help="Доля ДТП, которую видеоаналитика может предотвратить среди аварий, на которые она способна повлиять. Если подключён скоринг, процент применяется к оставшемуся риску на ТС, где работают оба модуля.",
+                ),
+                project_column: st.column_config.Column(
+                    help="Накопленная экономия от всех модулей в сценарии за выбранный срок за вычетом их стартовых и ежемесячных затрат.",
+                ),
+                change_column: st.column_config.Column(
+                    help="Разница между эффектом проекта с видеоаналитикой и эффектом в строке «Без видеоаналитики». Плюс означает прирост чистого эффекта, минус — его снижение.",
+                ),
+                "Окупаемость видеоаналитики": st.column_config.Column(
+                    help="Сколько месяцев потребуется, чтобы дополнительная экономия от видеоаналитики покрыла её стартовые вложения и абонплату. Срок может превышать горизонт оценки.",
+                ),
+            },
+        )
         if insurance_saving > 0:
             st.caption(f"В сценариях с видеоаналитикой учтена прогнозная страховая скидка с {insurance_start_month}-го месяца.")
 
@@ -1298,8 +1325,14 @@ with threshold_tab:
         expected_accidents = accidents_at_full_efficiency * base_eff
         required_efficiency = required_accidents / accidents_at_full_efficiency
         needed_col, expected_col = st.columns(2)
-        needed_col.metric("ДТП в год для окупаемости", f"{required_accidents:.1f}")
-        expected_col.metric("ДТП в год по базовому прогнозу", f"{expected_accidents:.1f}")
+        needed_col.metric(
+            "ДТП в год для окупаемости", f"{required_accidents:.1f}",
+            help="Сколько ДТП в среднем за год нужно предотвращать, чтобы сэкономленный прямой ущерб покрыл стартовые вложения и абонплату за выбранный срок.",
+        )
+        expected_col.metric(
+            "ДТП в год по базовому прогнозу", f"{expected_accidents:.1f}",
+            help="Сколько ДТП в среднем за год может дополнительно предотвратить видеоаналитика при базовой эффективности и текущей аварийности выбранных групп.",
+        )
         st.caption(
             f"Средний прямой ущерб по доступным для предотвращения ДТП — {fmt(average_damage)} {curr_symbol}. "
             f"Для окупаемости требуется эффективность {required_efficiency:.1%} на оставшиеся контролируемые ДТП."
@@ -1309,16 +1342,26 @@ with threshold_tab:
 
 with pilot_tab:
     st.caption(
-        "Введите данные за один период для сопоставимых групп ТС. Сравнение учитывает пробег. "
+        "Введите данные за один период для оснащённых ТС и контрольной группы без видеоаналитики. "
+        "Для сравнения подбирайте ТС с похожими маршрутами и условиями эксплуатации. "
         "Показатели пилота отображаются отдельно от финансового прогноза."
     )
     pilot_rates = {}
     for key, title, column in zip(("video", "control"), ("С видеоаналитикой", "Контрольная группа"), st.columns(2)):
         with column:
             st.markdown(f"**{title}**")
-            distance = scenario_widget(st.number_input, "Пробег, км", f"pilot_{key}_km", 0, min_value=0, step=1000)
-            accidents = scenario_widget(st.number_input, "Количество ДТП", f"pilot_{key}_accidents", 0, min_value=0, step=1)
-            damage = scenario_widget(st.number_input, f"Прямой ущерб, {curr_symbol}", f"pilot_{key}_damage", step=1000.0)
+            distance = scenario_widget(
+                st.number_input, "Пробег, км", f"pilot_{key}_km", 0, min_value=0, step=1000,
+                help="Суммарный пробег всех ТС этой группы за период наблюдения. Нужен для сравнения групп с разным пробегом.",
+            )
+            accidents = scenario_widget(
+                st.number_input, "Количество ДТП", f"pilot_{key}_accidents", 0, min_value=0, step=1,
+                help="Число зарегистрированных ДТП всей группы за тот же период. Используйте одинаковые критерии учёта для обеих групп.",
+            )
+            damage = scenario_widget(
+                st.number_input, f"Прямой ущерб, {curr_symbol}", f"pilot_{key}_damage", step=1000.0,
+                help="Сумма прямых расходов парка по этим ДТП, например на ремонт и франшизы. Вводите сумму за период по всей группе.",
+            )
             if distance > 0:
                 pilot_rates[key] = (accidents / distance * 1_000_000, damage / distance * 1_000_000)
 
@@ -1336,18 +1379,39 @@ with pilot_tab:
                 "Контрольная группа": formatter(control_rate),
                 "Разница с контролем": f"{(video_rate / control_rate - 1):+.1%}" if control_rate > 0 else "Н/Д",
             })
-        st.dataframe(pd.DataFrame(pilot_rows), hide_index=True, width="stretch")
+        st.dataframe(
+            pd.DataFrame(pilot_rows), hide_index=True, width="stretch",
+            column_config={
+                "Показатель": st.column_config.Column(
+                    help="Число ДТП или сумма прямого ущерба в пересчёте на 1 млн км. Показатель равен значению за период, делённому на пробег и умноженному на 1 млн.",
+                ),
+                "С видеоаналитикой": st.column_config.Column(help="Показатель по оснащённым ТС на 1 млн км их пробега."),
+                "Контрольная группа": st.column_config.Column(help="Показатель по сопоставимым ТС без видеоаналитики на 1 млн км их пробега."),
+                "Разница с контролем": st.column_config.Column(
+                    help="На сколько процентов показатель оснащённой группы выше (+) или ниже (−) контрольного. «Н/Д» означает, что показатель в контрольной группе равен нулю и процент рассчитать нельзя.",
+                ),
+            },
+        )
         st.caption("При малом числе ДТП сравнение описывает наблюдения пилота. Для оценки устойчивости эффекта нужен дополнительный пробег.")
     else:
         st.info("Для сравнения укажите пробег больше нуля в обеих группах.")
 
     st.markdown("**Проверка предупреждений**")
     confirmed_col, false_col = st.columns(2)
-    confirmed_alerts = scenario_widget(confirmed_col.number_input, "Подтверждённые предупреждения", "pilot_confirmed_alerts", 0, min_value=0, step=1)
-    false_alerts = scenario_widget(false_col.number_input, "Ложные предупреждения", "pilot_false_alerts", 0, min_value=0, step=1)
+    confirmed_alerts = scenario_widget(
+        confirmed_col.number_input, "Подтверждённые предупреждения", "pilot_confirmed_alerts", 0, min_value=0, step=1,
+        help="Срабатывания, при проверке которых подтвердилось событие, о котором сообщила система.",
+    )
+    false_alerts = scenario_widget(
+        false_col.number_input, "Ложные предупреждения", "pilot_false_alerts", 0, min_value=0, step=1,
+        help="Проверенные срабатывания, при которых указанного системой события не было.",
+    )
     reviewed_alerts = confirmed_alerts + false_alerts
     if reviewed_alerts:
-        st.metric("Доля ложных среди проверенных предупреждений", f"{false_alerts / reviewed_alerts:.1%}")
+        st.metric(
+            "Доля ложных среди проверенных предупреждений", f"{false_alerts / reviewed_alerts:.1%}",
+            help="Число ложных срабатываний делится на сумму подтверждённых и ложных. Учитываются только проверенные предупреждения.",
+        )
 
 # ==========================================
 # РАСЧЕТ СТОИМОСТИ РИСКА ДТП НА 100 КМ ПРОБЕГА СО ССЫЛКАМИ-ЯКОРЯМИ
