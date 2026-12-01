@@ -139,7 +139,15 @@ img[data-testid="stLogo"] {
     --skai-accent: light-dark(#155AD5, #9EC0FF);
     --skai-muted: light-dark(#4A607C, #B0C0D9);
     --skai-rule: light-dark(#DAE6F7, #304766);
-    --skai-loss: light-dark(#9C4053, #F4A5B3);
+    --skai-loss: light-dark(#A52C3D, #F7A5B0);
+    --skai-gain: light-dark(#126B40, #87DDB0);
+    --skai-risk: light-dark(#795600, #FFD36E);
+    --skai-loss-fill: light-dark(#F9DAE0, #542F3B);
+    --skai-gain-fill: light-dark(#D5EFDF, #234A3B);
+    --skai-risk-fill: light-dark(#FFF3CD, #493A24);
+}
+.stApp :is(h1, h2, h3, h4, h5, h6, strong, b, th, label, button, [role="tab"]) {
+    font-weight: 400;
 }
 [data-testid="stVerticalBlock"][class*="st-key-skai-result-"] {
     background: var(--skai-panel);
@@ -204,15 +212,27 @@ img[data-testid="stLogo"] {
     color: var(--skai-muted);
     font-size: 0.84rem;
     line-height: 1.4;
-    font-weight: 650;
+}
+.skai-tile-reading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.7rem;
 }
 .skai-tile-value {
     font-size: clamp(1.15rem, 1rem + 0.8vw, 1.75rem);
-    font-weight: 740;
     letter-spacing: -0.025em;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+}
+.skai-tile-share {
+    color: var(--skai-accent);
+    background: var(--skai-accent-soft);
+    border-radius: 999px;
+    padding: 0.2rem 0.55rem;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
 }
 .skai-tile-accent .skai-tile-value {
     color: var(--skai-accent);
@@ -271,13 +291,12 @@ table.skai-result-table {
 .skai-result-table th {
     background: var(--skai-accent-soft);
     color: var(--skai-muted);
-    font-weight: 700;
 }
 .skai-result-table tbody tr:last-child td {
     border-bottom: 0;
 }
 .skai-result-table tbody tr:hover td {
-    background: var(--skai-panel);
+    background-color: var(--skai-panel);
 }
 .skai-result-table .skai-amount,
 .skai-monthly-table :is(th, td):not(:first-child) {
@@ -287,13 +306,30 @@ table.skai-result-table {
 .skai-monthly-table td {
     white-space: nowrap;
 }
-.skai-result-table .skai-gain {
-    color: var(--skai-accent);
-    font-weight: 650;
+.skai-monthly-table th:last-child {
+    width: 34%;
 }
-.skai-result-table .skai-loss {
+.skai-monthly-table td:last-child {
+    position: relative;
+}
+.skai-monthly-table td:last-child::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 50%;
+    border-left: 1px solid var(--skai-rule);
+    pointer-events: none;
+}
+.skai-gain {
+    color: var(--skai-gain);
+}
+.skai-loss {
     color: var(--skai-loss);
-    font-weight: 650;
+}
+.skai-risk {
+    color: var(--skai-risk);
+}
+.skai-tile:has(.skai-risk) {
+    background: var(--skai-risk-fill);
 }
 
 /* Поля фильтров на фоне боковой панели */
@@ -372,7 +408,7 @@ table.skai-result-table {
     background: #8FB6FA;
 }
 .skai-stepper li[aria-current="step"] {
-    font-weight: 750;
+    color: var(--skai-accent);
 }
 .skai-stepper li[aria-current="step"]::before {
     background: #166EFF;
@@ -400,13 +436,11 @@ table.skai-result-table {
     margin: 0;
     padding: 0;
     font-size: 1.02rem;
-    font-weight: 700;
     line-height: 1.35;
 }
 .skai-card-count {
     flex: 0 0 auto;
     font-size: 0.78rem;
-    font-weight: 650;
     font-variant-numeric: tabular-nums;
     background: rgba(66, 133, 244, 0.15);
     background: light-dark(#DCE8FF, #344771);
@@ -1159,7 +1193,9 @@ if video_name in selected_modules:
 # 6. РЕНДЕРИНГ ИНТЕРФЕЙСА И РАСЧЕТ МЕТРИК
 # ==========================================
 CHART_COLORS = ("#155AD5", "#117F9B", "#6878C4", "#466490", "#268CC5")
-CHART_LOSS_COLOR = "#BD6072"
+CHART_LOSS_COLOR = "#B53A50"
+CHART_GAIN_COLOR = "#25835A"
+CHART_RISK_COLOR = "#B78209"
 CHART_REFERENCE_COLOR = "#738BA8"
 
 
@@ -1169,15 +1205,24 @@ def result_section(key, title):
     return section
 
 
-def result_tile(label, value, *, note="", anchor=None, accent=False, dot=None):
+def outcome_status(value):
+    if value is None or value == 0:
+        return None
+    return "gain" if value > 0 else "loss"
+
+
+def result_tile(label, value, *, note="", anchor=None, accent=False, dot=None, share=None, status=None):
     classes = "skai-tile skai-tile-accent" if accent else "skai-tile"
     dot_html = f'<span class="skai-tile-dot" style="--skai-dot: {dot}"></span>' if dot else ""
     badge = make_anchor_badge(anchor, f"Методика расчёта. {label}") if anchor else ""
     note_html = f'<div class="skai-tile-note">{escape(note)}</div>' if note else ""
+    share_html = f'<span class="skai-tile-share">{share:.1f}% парка</span>' if share is not None else ""
+    value_classes = f"skai-tile-value skai-{status}" if status else "skai-tile-value"
     return (
         f'<div class="{classes}"><div class="skai-tile-label">'
         f'{dot_html}<span class="skai-tile-name">{escape(label)}</span>{badge}</div>'
-        f'<div class="skai-tile-value">{escape(value)}</div>{note_html}</div>'
+        f'<div class="skai-tile-reading"><span class="{value_classes}">{escape(value)}</span>'
+        f'{share_html}</div>{note_html}</div>'
     )
 
 
@@ -1219,7 +1264,7 @@ for color, (name, params) in zip(CHART_COLORS, custom_fleet_params.items()):
             f'<div style="width: {share}%; background: {color}" title="{escape(name)}: {share:.1f}%"></div>'
         )
     fleet_tiles.append(result_tile(
-        name.split(" (")[0], f"{qty} ТС · {share:.1f}%",
+        name.split(" (")[0], f"{qty} ТС", share=share,
         note=f"{fmt(params['mileage'] * qty)} км/год. {risk_profiles[name]}",
         dot=color,
     ))
@@ -1235,7 +1280,7 @@ render_tiles(
     result_tile(
         "Прямой ущерб от ДТП", f"≈ {fmt(total_direct_accident_damage_before)} {curr_symbol}/год",
         note=f"{total_accidents_year:.1f} ДТП в год. Доля ДТП по вине водителей парка: {fault_ratio:.0%}.",
-        anchor="just-accidents",
+        anchor="just-accidents", status="loss" if total_direct_accident_damage_before > 0 else None,
     ),
     result_tile(
         "Содержание резерва ТС", f"≈ {fmt(total_reserve_cost_monthly_before * 12)} {curr_symbol}/год",
@@ -1244,10 +1289,12 @@ render_tiles(
     result_tile(
         "Потери ГСМ из-за простоя и нецелевого пробега", f"≈ {fmt(total_fuel_before * 12 * 0.12)} {curr_symbol}/год",
         note="Оценка по допущению о доле потерь 12%.", anchor="just-fuel",
+        status="loss" if total_fuel_before > 0 else None,
     ),
     result_tile(
         "Риск тяжёлых ДТП", f"≈ {fmt(total_loss_monthly_risk * 12)} {curr_symbol}/год",
         note=f"Модельная частота: одно тяжёлое ДТП за {total_loss_freq_years} г.", anchor="just-totalloss",
+        status="risk" if total_loss_monthly_risk > 0 else None,
     ),
 )
 
@@ -1296,6 +1343,15 @@ monthly_saving_label = (
     else "Чистая экономия в месяц"
 )
 
+payback_status = None
+payback_note = ""
+if math.isfinite(payback_period):
+    payback_status = "gain" if payback_period <= horizon else "risk"
+    if payback_period > horizon:
+        payback_note = f"За пределами горизонта в {horizon} мес."
+elif modules_payload:
+    payback_status = "loss"
+
 project_section.caption("Модель расчёта · " + ("Полный TCO" if is_tco else "Прямой экономический эффект"))
 render_tiles(
     project_section,
@@ -1305,14 +1361,17 @@ render_tiles(
     result_tile(
         monthly_saving_label, f"{fmt(net_monthly_benefit)} {curr_symbol}",
         note=f"До скидки: {fmt(net_before_discount)} {curr_symbol}/мес" if monthly_saving_label != "Чистая экономия в месяц" else "",
-        anchor="meth-net-benefit",
+        anchor="meth-net-benefit", status=outcome_status(net_monthly_benefit),
     ),
     result_tile(
         "Срок окупаемости инвестиций",
         f"{payback_period:.1f} мес." if math.isfinite(payback_period) else "Проект не окупается",
-        anchor="meth-payback", accent=True,
+        note=payback_note, anchor="meth-payback", status=payback_status,
     ),
-    result_tile(f"ROI за {horizon} месяцев", roi_label, note=f"Накопленный эффект: {fmt(project_net)} {curr_symbol}", accent=True),
+    result_tile(
+        f"ROI за {horizon} месяцев", roi_label, note=f"Накопленный эффект: {fmt(project_net)} {curr_symbol}",
+        status=outcome_status(roi),
+    ),
 )
 
 comparison_tab, threshold_tab, pilot_tab = video_section.tabs(
@@ -1547,14 +1606,18 @@ fleet_risk_reduction_pct = (saved_accident_damage_mode / base_accident_damage_mo
 
 render_tiles(
     cost_section,
-    result_tile("Стоимость риска ДТП до внедрения", f"{risk_per_100km_before:.1f} {curr_symbol} / 100 км", anchor="meth-risk-100km"),
+    result_tile(
+        "Стоимость риска ДТП до внедрения", f"{risk_per_100km_before:.1f} {curr_symbol} / 100 км",
+        anchor="meth-risk-100km", status="risk" if risk_per_100km_before > 0 else None,
+    ),
     result_tile(
         "Стоимость риска ДТП со SKAI", f"{risk_per_100km_after:.1f} {curr_symbol} / 100 км",
         note=f"Снижение риска на {fleet_risk_reduction_pct:.0f}%", anchor="meth-risk-100km",
+        status="risk" if risk_per_100km_after > 0 else None,
     ),
     result_tile(
-        "Экономия на 100 км пробега", f"+{risk_saving_per_100km:.1f} {curr_symbol} / 100 км",
-        anchor="meth-risk-100km", accent=True,
+        "Экономия на 100 км пробега", f"{risk_saving_per_100km:+.1f} {curr_symbol} / 100 км",
+        anchor="meth-risk-100km", status=outcome_status(risk_saving_per_100km),
     ),
 )
 
@@ -1633,7 +1696,7 @@ if modules_payload:
             color="Продукт",
             color_discrete_sequence=CHART_COLORS
         )
-        fig_line.add_hline(y=0, line_dash="dash", line_color=CHART_REFERENCE_COLOR, annotation_text="Точка окупаемости", annotation_position="bottom right")
+        fig_line.add_hline(y=0, line_dash="dash", line_color=CHART_RISK_COLOR, annotation_text="Точка окупаемости", annotation_position="bottom right")
         fig_line.update_layout(
             margin=dict(l=10, r=10, t=10, b=10),
             xaxis_title="Месяц",
@@ -1652,7 +1715,7 @@ if modules_payload:
         effects["Результат"] = np.where(effects[effect_column] < 0, "Убыток", "Чистый эффект")
         fig_effects = px.bar(
             effects, x=effect_column, y="Продукт", color="Результат",
-            color_discrete_map={"Убыток": CHART_LOSS_COLOR, "Чистый эффект": CHART_COLORS[0]},
+            color_discrete_map={"Убыток": CHART_LOSS_COLOR, "Чистый эффект": CHART_GAIN_COLOR},
         )
         fig_effects.update_layout(
             margin=dict(l=10, r=10, t=10, b=10), showlegend=False, yaxis_title=None,
@@ -1685,20 +1748,28 @@ for m in months:
 
 df_payback = pd.DataFrame(payback_rows)
 
-monthly_effect_classes = df_payback[col_effect].map(
-    lambda effect: "skai-loss" if effect < 0 else "skai-gain"
+monthly_effect = df_payback[col_effect]
+monthly_effect_classes = monthly_effect.map(
+    lambda effect: f"skai-{outcome_status(effect)}" if effect != 0 else ""
 ).to_frame()
+effect_scale = monthly_effect.abs().max()
 monthly_format = dict.fromkeys((col_costs, col_savings, col_effect), lambda amount: fmt(int(amount)))
-monthly_table = (
+styled_monthly = (
     df_payback.style
     .format(monthly_format)
     .set_td_classes(monthly_effect_classes)
     .set_table_attributes('class="skai-result-table skai-monthly-table"')
     .hide(axis="index")
-    .to_html()
 )
+if effect_scale > 0:
+    styled_monthly.bar(
+        subset=[col_effect], align="zero", props="",
+        vmin=-effect_scale, vmax=effect_scale,
+        color=["var(--skai-loss-fill)", "var(--skai-gain-fill)"],
+    )
 with payback_section.expander("Окупаемость проекта по месяцам") as monthly_section:
-    render_result_table(monthly_section, monthly_table, "Окупаемость проекта по месяцам")
+    monthly_section.caption("Середина шкалы — ноль. Красные полосы показывают накопленный убыток, зелёные — положительный эффект.")
+    render_result_table(monthly_section, styled_monthly.to_html(), "Окупаемость проекта по месяцам")
 
 # ==========================================
 # 8. МЕТОДОЛОГИЯ И МАТЕМАТИЧЕСКИЙ АППАРАТ РАСЧЕТА
