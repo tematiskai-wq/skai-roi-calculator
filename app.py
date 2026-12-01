@@ -131,6 +131,12 @@ img[data-testid="stLogo"] {
     border-radius: 6px !important;
 }
 
+/* Фон секций методологии */
+[data-testid="stMain"] [data-testid="stExpander"] details {
+    border: none;
+    background-color: var(--secondary-background-color, #f0f2f6);
+}
+
 /* 5. Интерактивная таблица TCO */
 .styled-tco-table {
     border-collapse: collapse;
@@ -140,10 +146,10 @@ img[data-testid="stLogo"] {
     margin: 12px 0;
     border-radius: 6px;
     overflow: hidden;
-    border: 1px solid #E2E8F0;
+    background-color: #F8FAFC;
 }
 .styled-tco-table th {
-    background-color: #F8FAFC;
+    background-color: #E2E8F0;
     color: #475569;
     text-align: left;
     padding: 10px 14px;
@@ -156,7 +162,7 @@ img[data-testid="stLogo"] {
     color: #1E293B;
 }
 .styled-tco-table tr:hover {
-    background-color: #F8FAFC;
+    background-color: #F1F5F9;
 }
 
 /* Скрытие технического iframe контроллера */
@@ -881,7 +887,7 @@ risk_profiles = {
 }
 
 cards_html = f"""<div style="display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px;">
-<div style="flex: 1 1 180px; background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px;">
+<div style="flex: 1 1 180px; background-color: #E8F1FF; border-radius: 8px; padding: 14px 18px;">
 <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #475569; margin-bottom: 4px;">Общий объем парка</div>
 <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.1;">{total_fleet_size} <span style="font-size: 14px; font-weight: 500; color: #64748B;">ТС</span></div>
 <div style="font-size: 12px; color: #64748B; margin-top: 6px;">100% расчетной базы</div>
@@ -895,7 +901,7 @@ for idx, (name, cp) in enumerate(custom_fleet_params.items()):
     group_mileage = cp["mileage"] * qty
     profile_text = risk_profiles.get(name, "Операционные риски эксплуатации")
     
-    cards_html += f"""<div style="flex: 1 1 230px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    cards_html += f"""<div style="flex: 1 1 230px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
 <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
 <div style="width: 8px; height: 8px; border-radius: 50%; background-color: {color};"></div>
 <div style="font-size: 12px; font-weight: 600; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{clean_name}">{clean_name}</div>
@@ -916,42 +922,42 @@ annual_reserve_waste = total_reserve_cost_monthly_before * 12
 
 st.markdown(
     f"""
-    <div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-left: 4px solid #2563EB; border-radius: 6px; padding: 14px 18px; margin-bottom: 24px;">
+    <div style="background-color: #EFF6FF; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
         <div style="font-size: 13px; font-weight: 700; color: #1E293B; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">
             Оценка структуры рисков автопарка до внедрения платформы SKAI
         </div>
         <div style="display: flex; gap: 16px; flex-wrap: wrap;">
-            <div style="flex: 1 1 210px; background-color: #FFFFFF; border: 1px solid #FEE2E2; border-radius: 6px; padding: 10px 14px;">
+            <div style="flex: 1 1 210px; background-color: #FEE2E2; border-radius: 6px; padding: 10px 14px;">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
                     <div style="font-size: 12px; font-weight: 600; color: #991B1B;">Прямой ущерб от ДТП</div>
                     {make_anchor_badge("just-accidents", "Смотреть обоснование")}
                 </div>
-                <div style="font-size: 20px; font-weight: 700; color: #DC2626; margin: 2px 0;">~{fmt(annual_direct_accidents)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #64748B;">Счета СТО при {total_accidents_year:.1f} ДТП/год (вина: {int(fault_ratio*100)}%)</div>
+                <div style="font-size: 20px; font-weight: 700; color: #B91C1C; margin: 2px 0;">~{fmt(annual_direct_accidents)} {curr_symbol}/год</div>
+                <div style="font-size: 11px; color: #475569;">Счета СТО при {total_accidents_year:.1f} ДТП/год (вина: {int(fault_ratio*100)}%)</div>
             </div>
-            <div style="flex: 1 1 210px; background-color: #FFFFFF; border: 1px solid #FFE4E6; border-radius: 6px; padding: 10px 14px;">
+            <div style="flex: 1 1 210px; background-color: #FFE4E6; border-radius: 6px; padding: 10px 14px;">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
                     <div style="font-size: 12px; font-weight: 600; color: #9F1239;">Содержание резерва ТС</div>
                     {make_anchor_badge("just-reserve", "Смотреть обоснование")}
                 </div>
-                <div style="font-size: 20px; font-weight: 700; color: #E11D48; margin: 2px 0;">~{fmt(annual_reserve_waste)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #64748B;">Расходы на {st.session_state['reserve_fleet_qty']} подменных ТС резервного парка</div>
+                <div style="font-size: 20px; font-weight: 700; color: #BE123C; margin: 2px 0;">~{fmt(annual_reserve_waste)} {curr_symbol}/год</div>
+                <div style="font-size: 11px; color: #475569;">Расходы на {st.session_state['reserve_fleet_qty']} подменных ТС резервного парка</div>
             </div>
-            <div style="flex: 1 1 210px; background-color: #FFFFFF; border: 1px solid #FEF3C7; border-radius: 6px; padding: 10px 14px;">
+            <div style="flex: 1 1 210px; background-color: #FEF3C7; border-radius: 6px; padding: 10px 14px;">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
                     <div style="font-size: 12px; font-weight: 600; color: #92400E;">Балласт по ГСМ (ХХ и съезды)</div>
                     {make_anchor_badge("just-fuel", "Смотреть обоснование")}
                 </div>
-                <div style="font-size: 20px; font-weight: 700; color: #D97706; margin: 2px 0;">~{fmt(annual_waste_fuel)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #64748B;">10–14% топлива сжигается впустую на стоянках и приписках</div>
+                <div style="font-size: 20px; font-weight: 700; color: #92400E; margin: 2px 0;">~{fmt(annual_waste_fuel)} {curr_symbol}/год</div>
+                <div style="font-size: 11px; color: #475569;">10–14% топлива сжигается впустую на стоянках и приписках</div>
             </div>
-            <div style="flex: 1 1 210px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 10px 14px;">
+            <div style="flex: 1 1 210px; background-color: #E2E8F0; border-radius: 6px; padding: 10px 14px;">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
                     <div style="font-size: 12px; font-weight: 600; color: #334155;">Актуарный риск (Тотал)</div>
                     {make_anchor_badge("just-totalloss", "Смотреть обоснование")}
                 </div>
                 <div style="font-size: 20px; font-weight: 700; color: #475569; margin: 2px 0;">~{fmt(total_loss_monthly_risk * 12)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #64748B;">Вероятность 1 тяжелого ДТП раз в {st.session_state['total_loss_freq_years']} г.</div>
+                <div style="font-size: 11px; color: #475569;">Вероятность 1 тяжелого ДТП раз в {st.session_state['total_loss_freq_years']} г.</div>
             </div>
         </div>
     </div>
@@ -974,21 +980,21 @@ payback_period = total_capex / net_monthly_benefit if net_monthly_benefit > 0 el
 st.subheader("Экономические показатели проекта")
 m_html = f"""
 <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px;">
-    <div style="flex: 1 1 240px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Капитальные вложения (Стартовые инвестиции)</div>
             {make_anchor_badge("meth-capex", "Методология расчета CAPEX")}
         </div>
         <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{fmt(total_capex)} {curr_symbol}</div>
     </div>
-    <div style="flex: 1 1 240px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Чистая экономия в месяц</div>
             {make_anchor_badge("meth-net-benefit", "Методология расчета чистой экономии")}
         </div>
         <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{fmt(net_monthly_benefit)} {curr_symbol}</div>
     </div>
-    <div style="flex: 1 1 240px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Срок окупаемости инвестиций</div>
             {make_anchor_badge("meth-payback", "Формула окупаемости проекта")}
@@ -1018,14 +1024,14 @@ fleet_risk_reduction_pct = (saved_accident_damage_mode / base_accident_damage_mo
 
 risk_cards_html = f"""
 <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px;">
-    <div style="flex: 1 1 240px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Стоимость риска ДТП до внедрения</div>
             {make_anchor_badge("meth-risk-100km", "Формула риска ДТП на 100 км")}
         </div>
         <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{risk_per_100km_before:.1f} {curr_symbol} / 100 км</div>
     </div>
-    <div style="flex: 1 1 240px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Стоимость риска ДТП со SKAI</div>
             {make_anchor_badge("meth-risk-100km", "Формула риска ДТП со SKAI")}
@@ -1033,7 +1039,7 @@ risk_cards_html = f"""
         <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{risk_per_100km_after:.1f} {curr_symbol} / 100 км</div>
         <div style="font-size: 12px; font-weight: 600; color: #059669; margin-top: 4px;">↓ -{fleet_risk_reduction_pct:.0f}% к риску</div>
     </div>
-    <div style="flex: 1 1 240px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Чистая экономия на 100 км пути</div>
             {make_anchor_badge("meth-risk-100km", "Формула экономии на 100 км")}
