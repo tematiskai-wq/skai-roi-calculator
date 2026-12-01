@@ -6,6 +6,7 @@ import plotly.express as px
 import base64
 import json
 import math
+from contextlib import nullcontext
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -421,7 +422,10 @@ def scenario_widget(render, label, setting, default=None, **options):
         options["options"] = choice_settings[setting]
         default = choice_settings[setting][0]
     value = scenario.get(setting, default)
-    st.session_state[widget_key] = float(value * rate) if setting in money_defaults else value
+    value = float(value * rate) if setting in money_defaults else value
+    if render is None:
+        return value
+    st.session_state[widget_key] = value
     return render(label, key=widget_key, on_change=remember_widget, args=(setting, widget_key, rate), **options)
 
 
@@ -429,7 +433,35 @@ def fmt(val):
     return f"{val:,.0f}".replace(",", " ")
 
 
-st.sidebar.header("Параметры и конфигурация")
+WIZARD_STEPS = (
+    ("Состав парка", "Укажите валюту и количество машин. Для отсутствующей категории оставьте 0."),
+    ("Эксплуатация", "Уточните пробег, расход и цену топлива по данным парка. ТО и страхование можно уточнить отдельно."),
+    ("Аварийность", "Укажите число ДТП за год и средний прямой ущерб по каждой группе. Это основа оценки видеоаналитики."),
+    ("Затраты и модель", "Выберите модель расчёта. Данные о простоях, персонале и резерве уточнят полный TCO."),
+    ("Модули", "Выберите модули для расчёта, проверьте охват и стоимость. Предположения об эффективности можно уточнить."),
+)
+RESULT_STEP = len(WIZARD_STEPS)
+st.session_state.setdefault("wizard_step", 0)
+
+
+class WizardStep:
+    def __init__(self, index):
+        self.active = st.session_state["wizard_step"] == index
+
+    def input(self, widget, label, setting, default=None, *, required=False, **options):
+        if required:
+            label += " *"
+        return scenario_widget(getattr(st, widget) if self.active else None, label, setting, default, **options)
+
+    def section(self, label, *, expanded=False):
+        return st.expander(label, expanded=expanded) if self.active else nullcontext()
+
+    def caption(self, text):
+        if self.active:
+            st.caption(text)
+
+
+st.sidebar.header("Сценарий")
 with st.sidebar.expander("Сохранение и загрузка параметров", expanded=False):
     uploaded_config = st.file_uploader("Загрузить файл конфигурации (.json)", type=["json"], key="fleet_config_uploader")
     if uploaded_config is None:
@@ -445,7 +477,8 @@ with st.sidebar.expander("Сохранение и загрузка параме�
                 scenario.clear()
                 scenario.update(loaded)
                 st.session_state["last_loaded_config"] = file_bytes
-                st.success("Параметры успешно применены!")
+                st.session_state["wizard_step"] = 0
+                st.success("Сценарий загружен. Проверьте данные в мастере.")
     export_payload = {"version": "1.5", "money_currency": "RUB", "settings": scenario.copy()}
     st.download_button(
         label="Скачать сценарий (.json)",
@@ -455,97 +488,122 @@ with st.sidebar.expander("Сохранение и загрузка параме�
         width="stretch",
     )
 
-st.sidebar.markdown("---")
-currency_choice = scenario_widget(st.sidebar.radio, "Валюта расчетов:", "currency", horizontal=True)
-is_kzt = currency_choice == KZT
-curr_symbol = "₸" if is_kzt else "₽"
-fuel_price = scenario_widget(st.sidebar.number_input, f"Цена топлива ({curr_symbol}/литр)", "fuel_price", step=1.0)
+st.title("Платформа SKAI: Калькулятор TCO и ROI")
+active_step = st.session_state["wizard_step"]
+fleet_step, operations_step, risk_step, tco_step, modules_step = (
+    WizardStep(index) for index in range(RESULT_STEP)
+)
+if active_step < RESULT_STEP:
+    step_title, step_description = WIZARD_STEPS[active_step]
+    st.progress((active_step + 1) / RESULT_STEP, text=f"Шаг {active_step + 1} из {RESULT_STEP}")
+    st.subheader(step_title)
+    st.write(step_description)
+    st.caption("Поля со * обязательны. Проверьте предзаполненные значения и замените их данными вашего парка. В остальных полях можно оставить указанные допущения.")
 
-st.sidebar.markdown("---")
-st.sidebar.subheader("Состав и параметры ТС")
-
+currency_choice = fleet_step.input("radio", "Валюта расчётов", "currency", required=True, horizontal=True,
+                                   help="Все денежные показатели будут в этой валюте. Суммы в настройках пересчитываются по фиксированному курсу калькулятора.")
+curr_symbol = "₸" if currency_choice == KZT else "₽"
+fuel_price = operations_step.input("number_input", f"Цена топлива, {curr_symbol}/л", "fuel_price", required=True, step=1.0,
+                                   help="Используйте среднюю цену за тот же период, что и данные о пробеге. Цена напрямую влияет на прогноз экономии ГСМ.")
 fleet_quantities = {}
 custom_fleet_params = {}
-
-# Настройки отображаются ВСЕГДА для всех категорий ТС
-for name, p_default in presets.items():
-    qty = scenario_widget(st.sidebar.number_input, f"{name} (шт):", f"qty_input_{name}", default_qtys[name], min_value=0, step=5)
+for name, preset in presets.items():
+    qty = fleet_step.input("number_input", f"{name}, шт.", f"qty_input_{name}", default_qtys[name],
+                           required=True, min_value=0, step=1,
+                           help="Количество рабочих ТС в категории определяет объём затрат и стоимость оснащения. Подменные ТС учитываются отдельно.")
     fleet_quantities[name] = qty
     clean_name = name.split(" (")[0]
-    default_accidents = round(p_default["accidents_year"] * qty / p_default["fleet_size"], 1)
+    default_accidents = round(preset["accidents_year"] * qty / preset["fleet_size"], 1)
 
-    with st.sidebar.expander(f"Настройки: {clean_name}", expanded=False):
-        if qty == 0:
-            st.info("Группа с 0 ТС исключена из расчета. Ее настройки сохраняются.")
+    with operations_step.section(f"{clean_name} · {qty} ТС", expanded=True):
+        mileage = operations_step.input("number_input", "Пробег одного ТС в год, км", f"mil_{name}", preset["mileage"],
+                                        required=True, disabled=qty == 0, min_value=1000, step=1000,
+                                        help="Уточняет объём ГСМ и базу для сравнения аварийности на единицу пробега.")
+        consumption = operations_step.input("number_input", "Расход топлива, л/100 км", f"cons_{name}", preset["consumption"],
+                                            required=True, disabled=qty == 0, min_value=1.0, step=0.5,
+                                            help="Фактический расход по группе даёт более точный прогноз топливных затрат.")
+        maintenance = operations_step.input("number_input", f"ТО и расходники на одно ТС в год, {curr_symbol}", f"maint_{name}",
+                                            disabled=qty == 0, step=5000.0,
+                                            help="Необязательно. Фактические расходы уточняют прогноз экономии на обслуживании. Если статья неприменима, укажите 0.")
+        insurance_cost = operations_step.input("number_input", f"КАСКО и ОСАГО на одно ТС в год, {curr_symbol}", f"ins_{name}",
+                                               disabled=qty == 0, step=5000.0,
+                                               help="Необязательно. Фактическая премия уточняет базовые затраты и эффект подтверждённой страховщиком скидки. Если статьи нет, укажите 0.")
 
-        mileage = scenario_widget(st.number_input, "Пробег 1 ТС в год (км)", f"mil_{name}", p_default["mileage"], min_value=1000, step=5000)
-        consumption = scenario_widget(st.number_input, "Расход (л/100 км)", f"cons_{name}", p_default["consumption"], min_value=1.0, step=0.5)
-        maintenance = scenario_widget(st.number_input, f"ТО + расходники 1 ТС/год ({curr_symbol})", f"maint_{name}", step=5000.0)
-        accidents = scenario_widget(st.number_input, "ДТП этой группы в год (шт)", f"acc_{name}", default_accidents, min_value=0.0, step=0.5)
-        accident_cost = scenario_widget(st.number_input, f"Ущерб/франшиза 1 ДТП ({curr_symbol})", f"acost_{name}", step=5000.0)
-        insurance_cost = scenario_widget(st.number_input, f"КАСКО и ОСАГО на 1 ТС в год ({curr_symbol})", f"ins_{name}", step=5000.0)
+    with risk_step.section(f"{clean_name} · {qty} ТС", expanded=True):
+        accidents = risk_step.input("number_input", "ДТП по всей группе в год", f"acc_{name}", default_accidents,
+                                    required=True, disabled=qty == 0, min_value=0.0, step=0.5,
+                                    help="Укажите годовое число ДТП для всей группы. Если за период ДТП не было, введите 0.")
+        accident_cost = risk_step.input("number_input", f"Средний прямой ущерб на одно ДТП, {curr_symbol}", f"acost_{name}",
+                                        required=accidents > 0, disabled=qty == 0, step=5000.0,
+                                        help="Средняя сумма ремонта и франшиз, приходящаяся на ваш парк. Простой и тяжёлые ДТП можно учесть отдельно. Если прямых расходов не было, укажите 0.")
 
     custom_fleet_params[name] = {
         "qty": qty, "mileage": mileage, "consumption": consumption,
         "maintenance": maintenance, "accidents_year": accidents if qty > 0 else 0.0,
         "accident_cost": accident_cost, "insurance_cost": insurance_cost,
-        "base_eff_fuel": p_default["base_eff_fuel"],
+        "base_eff_fuel": preset["base_eff_fuel"],
     }
 
 total_fleet_size = sum(fleet_quantities.values())
-if total_fleet_size == 0:
-    st.sidebar.warning("Укажите количество хотя бы для одного типа ТС.")
-    st.stop()
+with fleet_step.section("Дополнительно · Оснащение парка"):
+    gps_installed = fleet_step.input(
+        "radio", "Наличие GPS-оборудования", "has_gps_status",
+        help="Если GPS уже установлен, базовый мониторинг считает затраты на переход и экономию с учётом имеющегося оборудования.",
+    ) == GPS_OPTIONS[1]
 
-# ==========================================
-# 4. САЙДБАР: TCO, РЕЗЕРВ И СТРАХОВАНИЕ
-# ==========================================
-st.sidebar.markdown("---")
-st.sidebar.subheader("Управление TCO и персоналом")
-
-with st.sidebar.expander("Потери бэк-офиса и простои персонала", expanded=False):
-    emp_salary = scenario_widget(st.number_input, f"Затраты на 1 водителя в месяц (ФОТ, {curr_symbol})", "emp_salary", step=5000.0)
-    downtime_daily_loss = scenario_widget(st.number_input, f"Потери от 1 дня простоя 1 ТС ({curr_symbol}/день)", "downtime_loss_per_day", step=1000.0)
-    st.caption(f"Если используется подменный транспорт, укажите 0 {curr_symbol}. Затраты учитываются в блоке резервного автопарка.")
-
-    st.markdown("**Диспетчеризация и администрирование**")
-    disp_salary = scenario_widget(st.number_input, f"ФОТ 1 диспетчера парка в месяц ({curr_symbol})", "disp_salary", step=5000.0)
-    calculated_disp_qty = max(1.0, round(total_fleet_size / 25, 1))
-    disp_qty = scenario_widget(st.number_input, "Текущее кол-во диспетчеров в штате (база)", "disp_qty", calculated_disp_qty, min_value=0.0, step=0.5)
-    manager_hourly_rate = disp_salary / 168
-    st.caption(f"Себестоимость часа работы бэк-офиса: {fmt(manager_hourly_rate)} {curr_symbol}/час.")
-
-    downtime_days = scenario_widget(st.number_input, "Средний простой ТС после ДТП (дней)", "downtime_days", 14, min_value=0, step=1)
-    time_manager_accident = 8
-
-    st.markdown("**Штрафы автопарка**")
-    fines_per_car_year = scenario_widget(st.number_input, "Кол-во штрафов на 1 ТС в год (база)", "fines_per_car_year", 12, min_value=0, step=2)
-    fine_avg_cost = scenario_widget(st.number_input, f"Средняя стоимость 1 штрафа ({curr_symbol})", "fine_avg_cost", step=100.0)
-    time_manager_fine = 0.5
-
-with st.sidebar.expander("Резервный автопарк", expanded=True):
-    reserve_fleet_qty = 0
-    reserve_cost_per_month = 0.0
-    if scenario_widget(st.checkbox, "В компании содержится резервный автопарк", "use_reserve_fleet"):
-        reserve_fleet_qty = scenario_widget(st.number_input, "Количество ТС в резервном парке (шт)", "reserve_fleet_qty", 10, min_value=1, step=1)
-        reserve_cost_per_month = scenario_widget(st.number_input, f"Стоимость владения 1 резервным ТС ({curr_symbol}/мес)", "reserve_cost_per_month", step=2000.0)
-        st.caption("Амортизация, налоги, страховка и плановое содержание стоящего в резерве автомобиля. Затраты отражаются в базовом TCO.")
-
-with st.sidebar.expander("Анализ причин аварий и Тотал", expanded=True):
-    driver_fault_slider = scenario_widget(st.slider, "Доля ДТП по вине водителей компании (%)", "driver_fault_pct", 70, min_value=0, max_value=100, step=5)
+with risk_step.section("Дополнительно · Предотвратимые и тяжёлые ДТП"):
+    driver_fault_slider = risk_step.input("slider", "Доля ДТП по вине водителей компании, %", "driver_fault_pct", 70,
+                                          min_value=0, max_value=100, step=5,
+                                          help="Данные разбора ДТП уточняют долю аварий, на которую может повлиять видеоаналитика. Значение по умолчанию — 70%.")
     fault_ratio = driver_fault_slider / 100
-    st.caption("Доля предотвратимых ДТП по вине водителей автопарка, на которые способны повлиять системы SKAI.")
     total_loss_cost = 0.0
     total_loss_freq_years = scenario.get("total_loss_freq_years", 2.5)
-    if scenario_widget(st.checkbox, "Учитывать актуарный риск тяжелых ДТП (Тотал)", "include_total_loss"):
-        total_loss_cost = scenario_widget(st.number_input, f"Средний ущерб от ДТП с тоталом ({curr_symbol})", "total_loss_cost", step=250000.0)
-        total_loss_freq_years = scenario_widget(st.number_input, "Средний интервал между тяжелыми ДТП (лет)", "total_loss_freq_years", 2.5, min_value=0.1, step=0.5)
-        st.caption("Укажите только ущерб, который еще не учтен в блоке обычных ДТП.")
+    if risk_step.input("checkbox", "Учитывать отдельный риск тяжёлых ДТП", "include_total_loss",
+                       help="Включайте, если у вас есть оценка редких крупных убытков. Укажите только ущерб сверх уже учтённого в обычных ДТП."):
+        total_loss_cost = risk_step.input("number_input", f"Средний дополнительный ущерб, {curr_symbol}", "total_loss_cost",
+                                         step=250000.0, help="Сумма редкого убытка уточняет ожидаемую стоимость риска для всего парка.")
+        total_loss_freq_years = risk_step.input("number_input", "Средний интервал между тяжёлыми ДТП, лет", "total_loss_freq_years",
+                                               2.5, min_value=0.1, step=0.5,
+                                               help="Помогает перевести редкий убыток в среднемесячную оценку риска.")
 
-with st.sidebar.expander("Страхование автопарка (КАСКО и ОСАГО)", expanded=False):
-    insurance_discount = scenario_widget(st.slider, "Прогноз скидки на КАСКО/ОСАГО (%)", "insurance_discount", 20, min_value=0, max_value=40, step=5) / 100
-    insurance_start_month = scenario_widget(st.number_input, "Первый месяц действия скидки", "insurance_start_month", 13, min_value=1, step=1)
-    st.caption("По умолчанию скидка начинается после 12 месяцев. Введите месяц пролонгации вашего полиса и согласованный размер скидки.")
+calc_mode = tco_step.input("radio", "Модель расчёта", "calc_mode", required=True,
+                           help="Полный TCO включает простой, ФОТ и штрафы. Прямой режим подходит, если вы хотите оценить эффект без этих допущений.")
+with tco_step.section("Дополнительно · Водители, диспетчеризация и штрафы"):
+    emp_salary = tco_step.input("number_input", f"ФОТ на одного водителя в месяц, {curr_symbol}", "emp_salary", step=5000.0,
+                                help="Уточняет расходы на персонал за дни простоя после ДТП.")
+    downtime_daily_loss = tco_step.input("number_input", f"Потери за день простоя одного ТС, {curr_symbol}", "downtime_loss_per_day",
+                                        step=1000.0, help="Например, недополученная маржа. Оставьте 0, если убыток уже учтён в стоимости подмены.")
+    downtime_days = tco_step.input("number_input", "Средний простой после ДТП, дней", "downtime_days", 14, min_value=0, step=1,
+                                   help="Фактическая длительность ремонта уточняет потери от простоя.")
+    disp_salary = tco_step.input("number_input", f"ФОТ диспетчера в месяц, {curr_symbol}", "disp_salary", step=5000.0,
+                                 help="Уточняет цену обработки ДТП и штрафов, а также возможную экономию на диспетчеризации.")
+    calculated_disp_qty = max(1.0, round(total_fleet_size / 25, 1))
+    disp_qty = tco_step.input("number_input", "Число диспетчеров в полных ставках", "disp_qty", calculated_disp_qty,
+                              min_value=0.0, step=0.5, help="Значение по умолчанию оценивается по размеру парка. Для точности укажите фактические ставки.")
+    fines_per_car_year = tco_step.input("number_input", "Штрафов на одно ТС в год", "fines_per_car_year", 12, min_value=0, step=1,
+                                        help="Фактическая частота штрафов уточняет эффект базового мониторинга в режиме полного TCO.")
+    fine_avg_cost = tco_step.input("number_input", f"Средняя стоимость штрафа, {curr_symbol}", "fine_avg_cost",
+                                  step=100.0, help="Фактическая сумма уточняет денежную экономию от предотвращённых штрафов.")
+    manager_hourly_rate = disp_salary / 168
+    time_manager_accident = 8
+    time_manager_fine = 0.5
+
+with tco_step.section("Дополнительно · Резервный парк"):
+    reserve_fleet_qty = 0
+    reserve_cost_per_month = 0.0
+    if tco_step.input("checkbox", "Есть резервный автопарк", "use_reserve_fleet",
+                      help="Уточняет базовый TCO по подменным машинам. Если резерва нет, снимите отметку."):
+        reserve_fleet_qty = tco_step.input("number_input", "Количество резервных ТС", "reserve_fleet_qty", 10,
+                                          min_value=1, step=1, help="Укажите только подменные машины сверх основного состава.")
+        reserve_cost_per_month = tco_step.input("number_input", f"Стоимость содержания одного резервного ТС в месяц, {curr_symbol}",
+                                               "reserve_cost_per_month", step=2000.0,
+                                               help="Амортизация, налоги, страхование и обслуживание уточняют базовый TCO парка.")
+
+with tco_step.section("Дополнительно · Страховая скидка"):
+    insurance_discount = tco_step.input("slider", "Скидка на КАСКО и ОСАГО, %", "insurance_discount", 20, min_value=0, max_value=40,
+                                         step=5, help="Для консервативного прогноза укажите 0, если страховщик ещё не подтвердил скидку.") / 100
+    insurance_start_month = tco_step.input("number_input", "Первый месяц действия скидки", "insurance_start_month", 13, min_value=1,
+                                            step=1, help="Дата пролонгации уточняет денежный поток и срок окупаемости. По умолчанию — 13-й месяц.")
 
 employee_daily_cost = emp_salary / 21.7
 
@@ -597,14 +655,13 @@ total_reserve_cost_monthly_before = reserve_fleet_qty * reserve_cost_per_month
 total_loss_monthly_risk = total_loss_cost / (total_loss_freq_years * 12)
 
 # ==========================================
-# 5. САЙДБАР: НАСТРОЙКИ МОДУЛЕЙ И ВЫБОР ТИПОВ ТС
+# 5. Настройки модулей
 # ==========================================
-st.sidebar.markdown("---")
-st.sidebar.subheader("Модули платформы SKAI")
-selected_modules = [m for m in available_modules if scenario_widget(st.sidebar.checkbox, m, f"module_{m}")]
+modules_step.caption("Оставьте список пустым, чтобы сравнить парк с видеоаналитикой и без неё. Для каждого включённого модуля проверьте стоимость и охват. Если есть данные пилота, уточните проценты экономии по соответствующим статьям.")
+selected_modules = [m for m in available_modules if modules_step.input("checkbox", m, f"module_{m}")]
 
 if not selected_modules:
-    st.sidebar.info("Модули не выбраны. Можно сравнить сценарий парка с видеоаналитикой и без неё.")
+    modules_step.caption("Модули не выбраны. Можно сравнить сценарий парка с видеоаналитикой и без неё.")
 
 modules_raw = {}
 savings_by_cat = dict.fromkeys(
@@ -613,30 +670,33 @@ savings_by_cat = dict.fromkeys(
 
 
 def module_targets(module):
-    st.markdown("**Оснащаемые типы ТС:**")
+    modules_step.caption("Группы для оснащения *" if module in selected_modules else "Группы для оснащения в сравнении")
     prefix = MODULE_TARGET_PREFIXES[module]
     groups = []
     for name, qty in fleet_quantities.items():
         clean_name = name.split(" (")[0]
-        selected = scenario_widget(st.checkbox, f"{clean_name} ({qty} ТС)", f"{prefix}_target_{name}", disabled=qty == 0)
+        selected = modules_step.input("checkbox", f"{clean_name} ({qty} ТС)", f"{prefix}_target_{name}",
+                                      disabled=qty == 0, help="В расчёт входят затраты и эффект только по оснащённой группе.")
         if selected and qty > 0:
             groups.append(name)
     count = sum(fleet_quantities[name] for name in groups)
-    st.caption(f"Оснащается: **{count} из {total_fleet_size} ТС**")
+    modules_step.caption(f"Оснащается: **{count} из {total_fleet_size} ТС**")
     return groups, count
 
 
 if "Базовый Мониторинг" in selected_modules:
-    with st.sidebar.expander("Модуль: Базовый Мониторинг", expanded=False):
-        gps_installed = scenario_widget(st.radio, "Оснащенность автопарка GPS:", "has_gps_status") == GPS_OPTIONS[1]
+    with modules_step.section("Модуль: Базовый Мониторинг", expanded=False):
         capex_label = "Затраты на аудит/перевод 1 ТС" if gps_installed else "Затраты на трекер + монтаж 1 ТС"
-        capex = scenario_widget(st.number_input, f"{capex_label} ({curr_symbol})", f"b_cap_{gps_installed}", step=500.0)
-        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "b_op", step=50.0)
-        avg_fuel_eff = sum(cp["qty"] * cp["base_eff_fuel"] for cp in custom_fleet_params.values()) / total_fleet_size
+        capex = modules_step.input("number_input", f"{capex_label} ({curr_symbol})", f"b_cap_{gps_installed}", required=True, step=500.0)
+        opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "b_op", required=True, step=50.0)
+        avg_fuel_eff = sum(cp["qty"] * cp["base_eff_fuel"] for cp in custom_fleet_params.values()) / max(1, total_fleet_size)
         default_fuel = round(avg_fuel_eff * (0.5 if gps_installed else 1.0), 1)
-        fuel_eff = scenario_widget(st.slider, "Сокращение нецелевого пробега и расхода ГСМ (%)", f"eff_fuel_{gps_installed}", default_fuel, min_value=0.0, max_value=20.0, step=0.5) / 100
-        maint_eff = scenario_widget(st.slider, "Сокращение износа и ТО от исключения перепробегов (%)", f"eff_to_{gps_installed}", 3.0 if gps_installed else 5.0, min_value=0.0, max_value=15.0, step=0.5) / 100
-        fines_eff = scenario_widget(st.slider, "Сокращение штрафов (%)", f"eff_fines_{gps_installed}", 20 if gps_installed else 40, min_value=0, max_value=100, step=5) / 100
+        fuel_eff = modules_step.input("slider", "Сокращение нецелевого пробега и расхода ГСМ (%)", f"eff_fuel_{gps_installed}", default_fuel, min_value=0.0, max_value=20.0, step=0.5,
+                                       help="Уточняет потенциальную экономию ГСМ от сокращения нецелевых поездок.") / 100
+        maint_eff = modules_step.input("slider", "Сокращение износа и ТО от исключения перепробегов (%)", f"eff_to_{gps_installed}", 3.0 if gps_installed else 5.0, min_value=0.0, max_value=15.0, step=0.5,
+                                        help="Уточняет экономию на обслуживании при сокращении пробега.") / 100
+        fines_eff = modules_step.input("slider", "Сокращение штрафов (%)", f"eff_fines_{gps_installed}", 20 if gps_installed else 40, min_value=0, max_value=100, step=5,
+                                        help="Применяется к затратам на штрафы в режиме полного TCO.") / 100
         groups, count = module_targets("Базовый Мониторинг")
         fines_saving = fine_loss_per_car_month * count * fines_eff
         modules_raw["Базовый Мониторинг"] = {
@@ -646,24 +706,28 @@ if "Базовый Мониторинг" in selected_modules:
         savings_by_cat["fines"] = fines_saving
 
 video_name = "Видеоаналитика"
-with st.sidebar.expander("Модуль: Видеоаналитика", expanded=video_name in selected_modules):
+with modules_step.section("Модуль: Видеоаналитика", expanded=video_name in selected_modules):
     if video_name not in selected_modules:
-        st.caption("Параметры используются для сравнения сценариев.")
-    capex = scenario_widget(st.number_input, f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", step=5000.0)
-    opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "v_op", step=100.0)
-    acc_eff = scenario_widget(st.slider, "Снижение аварийности со SKAI (%)", "v_eff_acc", 80, min_value=0, max_value=100, step=5) / 100
+        modules_step.caption("Параметры используются для сравнения сценариев в блоке оценки видеоаналитики.")
+    capex = modules_step.input("number_input", f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", required=video_name in selected_modules, step=5000.0)
+    opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "v_op", required=video_name in selected_modules, step=100.0)
+    acc_eff = modules_step.input("slider", "Снижение аварийности со SKAI (%)", "v_eff_acc", 80, min_value=0, max_value=100,
+                                 step=5, help="Процент относится к ДТП, на которые модуль может повлиять. Подставьте оценку из своего пилота, если данных достаточно.") / 100
     groups, count = module_targets(video_name)
     video_settings = {"capex": capex * count, "opex": opex * count, "acc_eff": acc_eff, "groups": groups}
 if video_name in selected_modules:
     modules_raw[video_name] = video_settings
 
 if "Безопасное вождение" in selected_modules:
-    with st.sidebar.expander("Модуль: Безопасное вождение", expanded=False):
-        capex = scenario_widget(st.number_input, f"Стоимость модуля на 1 ТС ({curr_symbol})", "sd_cap", step=1000.0)
-        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "sd_op", step=50.0)
-        acc_eff = scenario_widget(st.slider, "Снижение аварийности от скоринга (%)", "sd_eff_acc", 75, min_value=0, max_value=100, step=5) / 100
-        fuel_eff = scenario_widget(st.slider, "Снижение расхода топлива от стиля езды (%)", "sd_eff_fuel", 10.0, min_value=0.0, max_value=25.0, step=0.5) / 100
-        maint_eff = scenario_widget(st.slider, "Экономия на ТО от бережной езды (%)", "sd_eff_to", 15, min_value=0, max_value=40, step=5) / 100
+    with modules_step.section("Модуль: Безопасное вождение", expanded=False):
+        capex = modules_step.input("number_input", f"Стоимость модуля на 1 ТС ({curr_symbol})", "sd_cap", required=True, step=1000.0)
+        opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "sd_op", required=True, step=50.0)
+        acc_eff = modules_step.input("slider", "Снижение аварийности от скоринга (%)", "sd_eff_acc", 75, min_value=0, max_value=100, step=5,
+                                      help="Уточняет эффект скоринга на ДТП и остаточный риск для видеоаналитики.") / 100
+        fuel_eff = modules_step.input("slider", "Снижение расхода топлива от стиля езды (%)", "sd_eff_fuel", 10.0, min_value=0.0, max_value=25.0, step=0.5,
+                                       help="Позволяет учесть замеры расхода после обучения водителей.") / 100
+        maint_eff = modules_step.input("slider", "Экономия на ТО от бережной езды (%)", "sd_eff_to", 15, min_value=0, max_value=40, step=5,
+                                        help="Уточняет экономию на обслуживании за счёт меньшего износа.") / 100
         groups, count = module_targets("Безопасное вождение")
         modules_raw["Безопасное вождение"] = {
             "capex": capex * count, "opex": opex * count, "acc_eff": acc_eff,
@@ -671,25 +735,48 @@ if "Безопасное вождение" in selected_modules:
         }
 
 if "Контроль топлива" in selected_modules:
-    with st.sidebar.expander("Модуль: Контроль топлива", expanded=False):
-        capex = scenario_widget(st.number_input, f"Стоимость ДУТ на 1 ТС ({curr_symbol})", "f_cap", step=2000.0)
-        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "f_op", step=50.0)
-        fuel_eff = scenario_widget(st.slider, "Прямая экономия ГСМ (сливы/карты) (%)", "f_eff", 10.0, min_value=0.0, max_value=100.0, step=0.5) / 100
+    with modules_step.section("Модуль: Контроль топлива", expanded=False):
+        capex = modules_step.input("number_input", f"Стоимость ДУТ на 1 ТС ({curr_symbol})", "f_cap", required=True, step=2000.0)
+        opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "f_op", required=True, step=50.0)
+        fuel_eff = modules_step.input("slider", "Прямая экономия ГСМ (сливы/карты) (%)", "f_eff", 10.0, min_value=0.0, max_value=100.0, step=0.5,
+                                       help="Используйте фактическую долю потерь по сверкам заправок и замерам топлива.") / 100
         groups, count = module_targets("Контроль топлива")
         modules_raw["Контроль топлива"] = {
             "capex": capex * count, "opex": opex * count, "fuel_eff": fuel_eff, "groups": groups,
         }
 
 if "Сервис аналитики и реагирования" in selected_modules:
-    with st.sidebar.expander("Сервис аналитики и реагирования", expanded=False):
-        capex = scenario_widget(st.number_input, f"Единовременные затраты ({curr_symbol})", "s_cap", step=10000.0)
-        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "s_op", step=100.0)
-        eff_disp = scenario_widget(st.slider, "Сокращение затрат на ФОТ диспетчеров (%)", "s_eff_disp", 60, min_value=0, max_value=100, step=5) / 100
+    with modules_step.section("Сервис аналитики и реагирования", expanded=False):
+        capex = modules_step.input("number_input", f"Единовременные затраты ({curr_symbol})", "s_cap", required=True, step=10000.0)
+        opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "s_op", required=True, step=100.0)
+        eff_disp = modules_step.input("slider", "Сокращение затрат на ФОТ диспетчеров (%)", "s_eff_disp", 60, min_value=0, max_value=100, step=5,
+                                       help="Укажите ожидаемую долю реально высвобождаемых затрат. Эффект входит в полный TCO.") / 100
         disp_saving = total_disp_fot_before * eff_disp
         modules_raw["Сервис аналитики и реагирования"] = {
             "capex": capex, "opex": opex * total_fleet_size, "tco": disp_saving, "groups": list(group_metrics),
         }
         savings_by_cat["disp"] = disp_saving
+
+if active_step < RESULT_STEP:
+    back, forward = st.columns(2)
+    if back.button("Назад", key="wizard_back", disabled=active_step == 0):
+        st.session_state["wizard_step"] -= 1
+        st.rerun()
+    final_step = active_step == RESULT_STEP - 1
+    if forward.button("Показать расчёт" if final_step else "Подтвердить и продолжить", key="wizard_next", type="primary"):
+        uncovered_modules = [name for name in selected_modules if not modules_raw[name]["groups"]]
+        if total_fleet_size == 0:
+            st.error("Укажите хотя бы одно ТС на шаге «Состав парка».")
+        elif final_step and uncovered_modules:
+            st.error(f"Выберите хотя бы одну группу с ненулевым количеством ТС для модулей: {', '.join(uncovered_modules)}.")
+        else:
+            st.session_state["wizard_step"] += 1
+            st.rerun()
+    st.stop()
+
+if st.button("Изменить данные парка и настройки", key="wizard_edit"):
+    st.session_state["wizard_step"] = 0
+    st.rerun()
 
 modules_payload = {
     name: {"capex": raw["capex"], "opex": raw["opex"], "direct": 0.0,
@@ -741,8 +828,6 @@ if video_name in selected_modules:
 # ==========================================
 # 6. РЕНДЕРИНГ ИНТЕРФЕЙСА И РАСЧЕТ МЕТРИК
 # ==========================================
-st.title("Платформа SKAI: Калькулятор TCO и ROI")
-
 bar_colors = ["#2563EB", "#0EA5E9", "#64748B", "#F59E0B"]
 
 distribution_bar_html = "<div style='display: flex; height: 6px; width: 100%; border-radius: 3px; overflow: hidden; background-color: #E2E8F0; margin: 12px 0 16px 0;'>"
@@ -840,7 +925,6 @@ st.markdown(
 )
 st.markdown("---")
 
-calc_mode = scenario_widget(st.radio, "Аналитическая модель расчета:", "calc_mode", horizontal=True)
 is_tco = calc_mode == TCO_MODE
 mode_title = "полного TCO расчета" if is_tco else "прямого эффекта"
 
@@ -928,7 +1012,7 @@ comparison_tab, threshold_tab, pilot_tab = st.tabs(
 )
 
 with comparison_tab:
-    st.caption("Выберите группы ТС, стоимость и базовую эффективность в настройках модуля «Видеоаналитика» слева.")
+    st.caption("Выберите группы ТС, стоимость и базовую эффективность на шаге «Модули» мастера.")
     video_horizon = scenario_widget(st.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1)
     sensitivity = scenario_widget(st.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5) / 100
 
@@ -1217,7 +1301,6 @@ if modules_payload:
 # 7. ПОДРОБНЫЙ ГРАФИК ОКУПАЕМОСТИ ПО МЕСЯЦАМ
 # ==========================================
 st.markdown("---")
-st.subheader("Подробный график окупаемости проекта (моделирование по месяцам)")
 col_month = "Месяц"
 col_costs = f"Затраты накопленные ({curr_symbol})"
 col_savings = f"Экономия ({curr_symbol})"
@@ -1283,13 +1366,14 @@ custom_css = """
 """
 
 html_table = styled_payback.to_html(classes="styled-table")
-st.markdown(f"{custom_css}<div class='table-container'>{html_table}</div>", unsafe_allow_html=True)
+with st.expander("Окупаемость проекта по месяцам"):
+    st.markdown(f"{custom_css}<div class='table-container'>{html_table}</div>", unsafe_allow_html=True)
 
 # ==========================================
 # 8. МЕТОДОЛОГИЯ И МАТЕМАТИЧЕСКИЙ АППАРАТ РАСЧЕТА
 # ==========================================
 st.markdown("---")
-with st.expander("Методология и математический аппарат расчетов", expanded=True):
+with st.expander("Методология и математический аппарат расчетов"):
     st.markdown(r"""
     ### 1. Расчет базовых ежемесячных затрат автопарка (до внедрения SKAI)
     
@@ -1359,7 +1443,7 @@ with st.expander("Методология и математический апп�
 # 9. ОБОСНОВАНИЕ ПОКАЗАТЕЛЕЙ ДЛЯ РАСЧЕТА
 # ==========================================
 st.markdown("---")
-with st.expander("Обоснование показателей эффективности и источники данных", expanded=True):
+with st.expander("Обоснование показателей эффективности и источники данных"):
     st.markdown("""
     ### Базовый мониторинг
     * <span id="just-fuel"></span>**Сокращение пробега и ГСМ (%):**
