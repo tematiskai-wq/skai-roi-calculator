@@ -455,10 +455,11 @@ class WizardStep:
         return scenario_widget(getattr(self.container, widget, None), label, setting, default, **options)
 
     @contextmanager
-    def section(self, label, *, expanded=False):
+    def section(self, label):
         parent = self.container
         if parent is not None:
-            self.container = parent.expander(label, expanded=expanded)
+            self.container = parent.container()
+            self.container.markdown(f"**{label}**")
         try:
             yield
         finally:
@@ -546,7 +547,7 @@ for name, preset in presets.items():
     clean_name = name.split(" (")[0]
     default_accidents = round(preset["accidents_year"] * qty / preset["fleet_size"], 1)
 
-    with operations_step.section(f"{clean_name} · {qty} ТС", expanded=True):
+    with operations_step.section(f"{clean_name} · {qty} ТС"):
         mileage = operations_step.input("number_input", "Пробег одного ТС в год, км", f"mil_{name}", preset["mileage"],
                                         required=True, disabled=qty == 0, min_value=1000, step=1000,
                                         help="Уточняет объём ГСМ и базу для сравнения аварийности на единицу пробега.")
@@ -560,7 +561,7 @@ for name, preset in presets.items():
                                                disabled=qty == 0, step=5000.0,
                                                help="Необязательно. Фактическая премия уточняет базовые затраты и эффект подтверждённой страховщиком скидки. Если статьи нет, укажите 0.")
 
-    with risk_step.section(f"{clean_name} · {qty} ТС", expanded=True):
+    with risk_step.section(f"{clean_name} · {qty} ТС"):
         accidents = risk_step.input("number_input", "ДТП по всей группе в год", f"acc_{name}", default_accidents,
                                     required=True, disabled=qty == 0, min_value=0.0, step=0.5,
                                     help="Укажите годовое число ДТП для всей группы. Если за период ДТП не было, введите 0.")
@@ -716,7 +717,7 @@ def module_targets(module):
 
 
 if "Базовый Мониторинг" in selected_modules:
-    with modules_step.section("Модуль: Базовый Мониторинг", expanded=False):
+    with modules_step.section("Модуль: Базовый Мониторинг"):
         capex_label = "Затраты на аудит/перевод 1 ТС" if gps_installed else "Затраты на трекер + монтаж 1 ТС"
         capex = modules_step.input("number_input", f"{capex_label} ({curr_symbol})", f"b_cap_{gps_installed}", required=True, step=500.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "b_op", required=True, step=50.0)
@@ -737,7 +738,7 @@ if "Базовый Мониторинг" in selected_modules:
         savings_by_cat["fines"] = fines_saving
 
 video_name = "Видеоаналитика"
-with modules_step.section("Модуль: Видеоаналитика", expanded=video_name in selected_modules):
+with modules_step.section("Модуль: Видеоаналитика"):
     if video_name not in selected_modules:
         modules_step.caption("Параметры используются для сравнения сценариев в блоке оценки видеоаналитики.")
     capex = modules_step.input("number_input", f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", required=video_name in selected_modules, step=5000.0)
@@ -750,7 +751,7 @@ if video_name in selected_modules:
     modules_raw[video_name] = video_settings
 
 if "Безопасное вождение" in selected_modules:
-    with modules_step.section("Модуль: Безопасное вождение", expanded=False):
+    with modules_step.section("Модуль: Безопасное вождение"):
         capex = modules_step.input("number_input", f"Стоимость модуля на 1 ТС ({curr_symbol})", "sd_cap", required=True, step=1000.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "sd_op", required=True, step=50.0)
         acc_eff = modules_step.input("slider", "Снижение аварийности от скоринга (%)", "sd_eff_acc", 75, min_value=0, max_value=100, step=5,
@@ -766,7 +767,7 @@ if "Безопасное вождение" in selected_modules:
         }
 
 if "Контроль топлива" in selected_modules:
-    with modules_step.section("Модуль: Контроль топлива", expanded=False):
+    with modules_step.section("Модуль: Контроль топлива"):
         capex = modules_step.input("number_input", f"Стоимость ДУТ на 1 ТС ({curr_symbol})", "f_cap", required=True, step=2000.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "f_op", required=True, step=50.0)
         fuel_eff = modules_step.input("slider", "Прямая экономия ГСМ (сливы/карты) (%)", "f_eff", 10.0, min_value=0.0, max_value=100.0, step=0.5,
@@ -777,7 +778,7 @@ if "Контроль топлива" in selected_modules:
         }
 
 if "Сервис аналитики и реагирования" in selected_modules:
-    with modules_step.section("Сервис аналитики и реагирования", expanded=False):
+    with modules_step.section("Сервис аналитики и реагирования"):
         capex = modules_step.input("number_input", f"Единовременные затраты ({curr_symbol})", "s_cap", required=True, step=10000.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "s_op", required=True, step=100.0)
         eff_disp = modules_step.input("slider", "Сокращение затрат на ФОТ диспетчеров (%)", "s_eff_disp", 60, min_value=0, max_value=100, step=5,
