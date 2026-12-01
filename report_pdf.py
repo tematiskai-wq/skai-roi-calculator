@@ -1,10 +1,12 @@
 """Generate a printable copy of the calculator's current results."""
 
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
 from xml.sax.saxutils import escape
 
+from reportlab.graphics import renderPDF
 from reportlab.graphics.shapes import Drawing, Line, PolyLine, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
@@ -12,11 +14,13 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from svglib.svglib import svg2rlg
 
 
 FONT_NAME = "SKAI Report"
-FONT_FILE = Path(__file__).with_name("assets") / "DejaVuSans-report.ttf"
+ASSETS = Path(__file__).with_name("assets")
+FONT_FILE = ASSETS / "DejaVuSans-report.ttf"
 PDF_LOCK = Lock()
 
 INK = colors.HexColor("#16253F")
@@ -27,6 +31,8 @@ ACCENT = colors.HexColor("#E4EFFF")
 RULE = colors.HexColor("#DAE6F7")
 GREEN = colors.HexColor("#126B40")
 RED = colors.HexColor("#A52C3D")
+GREEN_FILL = colors.HexColor("#D5EFDF")
+RED_FILL = colors.HexColor("#F9DAE0")
 YELLOW = colors.HexColor("#A47300")
 
 
@@ -46,22 +52,47 @@ def heading(text):
     return paragraph(text, size=15, color=BLUE, after=9, heading=True)
 
 
-def report_table(headers, rows, width, fractions, *, number_columns=(), signed_column=None, compact=False):
+class EffectBar(Flowable):
+    def __init__(self, value, scale):
+        super().__init__()
+        self.value = value
+        self.scale = scale
+        color = RED if value < 0 else GREEN if value > 0 else INK
+        self.label = paragraph(report_number(value), size=8, color=color, align=TA_RIGHT)
+
+    def wrap(self, available_width, available_height):
+        self.width, self.height = self.label.wrap(available_width, available_height)
+        return self.width, self.height
+
+    def draw(self):
+        zero = self.width / 2
+        if self.value and self.scale:
+            length = abs(self.value) / self.scale * zero
+            start = zero - length if self.value < 0 else zero
+            self.canv.setFillColor(RED_FILL if self.value < 0 else GREEN_FILL)
+            self.canv.rect(start, 0, length, self.height, stroke=0, fill=1)
+        self.canv.setStrokeColor(RULE)
+        self.canv.setLineWidth(0.5)
+        self.canv.line(zero, 0, zero, self.height)
+        self.label.drawOn(self.canv, 0, 0)
+
+
+def report_table(headers, rows, width, fractions, *, number_columns=(), effect_column=None, compact=False):
     content = [[
         paragraph(value, size=8, color=MUTED, align=TA_RIGHT if column in number_columns else 0)
         for column, value in enumerate(headers)
     ]]
+    scale = max((abs(row[effect_column]) for row in rows), default=0) if effect_column is not None else 0
     for row in rows:
         cells = []
         for column, value in enumerate(row):
-            color = INK
-            if column == signed_column:
-                color = RED if value < 0 else GREEN if value > 0 else INK
-                value = report_number(value)
-            cells.append(paragraph(value, size=8, color=color, align=TA_RIGHT if column in number_columns else 0))
+            if column == effect_column:
+                cells.append(EffectBar(value, scale))
+            else:
+                cells.append(paragraph(value, size=8, align=TA_RIGHT if column in number_columns else 0))
         content.append(cells)
     table = LongTable(content, colWidths=[width * fraction for fraction in fractions], repeatRows=1, hAlign="LEFT")
-    pad = 3 if compact else 6
+    pad = 2.5 if effect_column is not None else 3 if compact else 6
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, PANEL]),
@@ -120,17 +151,23 @@ def payoff_chart(monthly, currency, width):
     return drawing
 
 
+@lru_cache(maxsize=1)
+def report_logo():
+    return svg2rlg(str(ASSETS / "skai-logo.svg"))
+
+
 def on_page(canvas, document):
     canvas.saveState()
     page_width, page_height = document.pagesize
-    canvas.setFillColor(BLUE)
-    canvas.roundRect(document.leftMargin + 6, page_height - 45, 54, 22, 5, stroke=0, fill=1)
-    canvas.setFont(FONT_NAME, 10)
-    canvas.setFillColor(colors.white)
-    canvas.drawCentredString(document.leftMargin + 33, page_height - 38, "SKAI")
+    logo = report_logo()
+    scale = 23 / logo.height
+    canvas.saveState()
+    canvas.translate(document.leftMargin + 6, page_height - 45)
+    canvas.scale(scale, scale)
+    renderPDF.draw(logo, canvas, 0, 0)
+    canvas.restoreState()
     canvas.setFillColor(MUTED)
     canvas.setFont(FONT_NAME, 8)
-    canvas.drawRightString(page_width - document.rightMargin - 6, page_height - 38, "Калькулятор автопарка")
     canvas.setStrokeColor(RULE)
     canvas.line(document.leftMargin + 6, 42, page_width - document.rightMargin - 6, 42)
     canvas.drawString(document.leftMargin + 6, 28, "Прогноз по параметрам сценария")
@@ -228,11 +265,14 @@ def render_report_pdf(report):
         ),
         PageBreak(),
         heading("Затраты и эффект по месяцам"),
-        paragraph("Суммы показаны нарастающим итогом. В нулевом месяце учтены стартовые вложения.", color=MUTED, after=8),
+        paragraph(
+            "Суммы нарастающим итогом. Красное — убыток, зелёное — прибыль. Центр шкалы — ноль.",
+            color=MUTED, after=8,
+        ),
         report_table(
             ["Месяц", f"Затраты, {currency}", f"Экономия, {currency}", f"Эффект, {currency}"],
             [(month, report_number(cost), report_number(saving), effect) for month, cost, saving, effect in monthly],
-            width, [0.13, 0.29, 0.29, 0.29], number_columns=(0, 1, 2, 3), signed_column=3, compact=True,
+            width, [0.13, 0.29, 0.29, 0.29], number_columns=(0, 1, 2, 3), effect_column=3, compact=True,
         ),
     ])
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
