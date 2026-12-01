@@ -8,6 +8,7 @@ import json
 import math
 from contextlib import contextmanager
 from html import escape
+from report_pdf import build_report_pdf
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -428,6 +429,23 @@ table.skai-result-table {
     [data-baseweb="input"], [data-baseweb="select"] > div
 ) {
     background: transparent;
+}
+
+/* Поля на цветных карточках основного экрана */
+[data-testid="stMain"] :is([class*="st-key-skai-fields-"], .st-key-skai-result-video) :is(
+    [data-testid="stNumberInputContainer"], [data-testid="stSelectbox"] [role="group"],
+    [data-baseweb="input"], [data-baseweb="select"] > div
+) {
+    background: light-dark(#FFFFFF, #111A2A);
+    border: 0;
+    box-shadow: none;
+}
+[data-testid="stMain"] :is([class*="st-key-skai-fields-"], .st-key-skai-result-video) :is(
+    [data-testid="stNumberInputContainer"], [data-testid="stSelectbox"] [role="group"],
+    [data-baseweb="input"], [data-baseweb="select"] > div
+):focus-within {
+    outline: 2px solid var(--skai-accent);
+    outline-offset: 2px;
 }
 
 /* Мастер и группы полей */
@@ -1481,10 +1499,13 @@ project_section.markdown(
     f'<div class="skai-project-grids">{tile_grid(investment_tiles)}{tile_grid(performance_tiles)}</div>',
     unsafe_allow_html=True,
 )
+pdf_download = project_section.empty()
 
 comparison_tab, threshold_tab, pilot_tab = video_section.tabs(
     ["Сравнение сценариев", "Порог окупаемости", "Результаты пилота"]
 )
+comparison_rows = []
+pilot_rows = []
 
 with comparison_tab:
     st.caption("Выберите группы ТС, стоимость и базовую эффективность в разделе «Модули».")
@@ -1695,7 +1716,6 @@ with pilot_tab:
                 pilot_rates[key] = (accidents / distance * 1_000_000, damage / distance * 1_000_000)
 
     if len(pilot_rates) == 2:
-        pilot_rows = []
         for index, (indicator, formatter) in enumerate((
             ("ДТП на 1 млн км", lambda value: f"{value:.2f}"),
             (f"Прямой ущерб на 1 млн км, {curr_symbol}", fmt),
@@ -1870,7 +1890,7 @@ monthly_effect_classes = monthly_effect.map(
     lambda effect: f"skai-{outcome_status(effect)}" if effect != 0 else ""
 ).to_frame()
 effect_scale = monthly_effect.abs().max()
-monthly_format = dict.fromkeys((col_costs, col_savings, col_effect), lambda amount: fmt(int(amount)))
+monthly_format = dict.fromkeys((col_costs, col_savings, col_effect), fmt)
 styled_monthly = (
     df_payback.style
     .format(monthly_format)
@@ -1948,6 +1968,92 @@ if total_savings_by_module:
     fig_effects.add_vline(x=0, line_color=CHART_REFERENCE_COLOR)
     payback_section.plotly_chart(fig_effects, width="stretch")
 
+payback_value = f"{payback_period:.1f} мес." if math.isfinite(payback_period) else "Проект не окупается"
+if project_net > 0:
+    report_conclusion = f"К {horizon}-му месяцу накопленная экономия превышает затраты на {fmt(project_net)} {curr_symbol}."
+elif project_net < 0:
+    report_conclusion = f"К {horizon}-му месяцу для покрытия затрат не хватает {fmt(-project_net)} {curr_symbol}."
+else:
+    report_conclusion = f"К {horizon}-му месяцу накопленная экономия равна затратам."
+
+report_assumptions = [
+    f"База по ГСМ — пробег парка, расход на 100 км и цена {fuel_price:,.2f} {curr_symbol}/л. "
+    f"Доля ДТП по вине водителей парка — {fault_ratio:.0%}. Эффект безопасности зависит от охвата модулей и оставшегося предотвратимого риска.",
+    "Чистая экономия — валовая экономия за вычетом ежемесячных расходов. Окупаемость наступает, когда накопленная чистая экономия покрывает стартовые вложения. "
+    "ROI за 36 месяцев — накопленный эффект, делённый на сумму стартовых вложений и ежемесячных расходов за этот период.",
+    "Риск ДТП на 100 км получен делением соответствующих затрат от ДТП на пробег парка с пересчётом на 100 км.",
+]
+if is_tco or (comparison_rows and include_hidden_losses):
+    hidden_scope = "В полном TCO проекта" if is_tco else "В сравнении сценариев видеоаналитики"
+    report_assumptions.append(
+        f"{hidden_scope} скрытые потери на одно ДТП составляют {fmt(get_total_accident_cost(0))} {curr_symbol}. "
+        f"Учитываются {downtime_days} дн. простоя, ФОТ водителя за это время и {time_manager_accident} ч разбирательства."
+    )
+if total_loss_monthly_risk > 0:
+    report_assumptions.append(
+        f"Отдельный риск тяжёлых ДТП рассчитан из ущерба {fmt(total_loss_cost)} {curr_symbol} за случай "
+        f"при среднем интервале {total_loss_freq_years:g} г. Экономия зависит от доли пробега ТС с видеоаналитикой."
+    )
+
+report_takeaways = [
+    report_conclusion,
+    f"До внедрения прогнозируемый риск ДТП для парка — {fmt(base_accident_damage_annual)} {curr_symbol}/год. "
+    f"На 100 км он меняется с {risk_per_100km_before:.1f} до {risk_per_100km_after:.1f} {curr_symbol} "
+    f"при суммарном пробеге {fmt(total_mileage_year)} км/год.",
+]
+if total_insurance_saving > 0:
+    report_takeaways.append(
+        f"Прогнозная скидка на страхование добавляет {fmt(total_insurance_saving)} {curr_symbol}/мес. с {insurance_start_month}-го месяца. "
+        f"До начала скидки чистая экономия проекта составляет {fmt(net_before_discount)} {curr_symbol}/мес."
+    )
+
+report_snapshot = {
+    "currency": curr_symbol,
+    "mode": "Полный TCO" if is_tco else "Прямой экономический эффект",
+    "horizon": horizon,
+    "fleet_size": total_fleet_size,
+    "mileage": total_mileage_year,
+    "summary": [
+        ("Стартовые инвестиции", f"{fmt(total_capex)} {curr_symbol}", None),
+        ("Ежемесячные расходы", f"{fmt(total_opex_monthly)} {curr_symbol}", None),
+        (monthly_saving_label, f"{fmt(net_monthly_benefit)} {curr_symbol}", outcome_status(net_monthly_benefit)),
+        ("Окупаемость", payback_value, payback_status),
+        (f"ROI за {horizon} месяцев", roi_label, outcome_status(roi)),
+        ("Накопленный эффект", f"{fmt(project_net)} {curr_symbol}", outcome_status(project_net)),
+    ],
+    "takeaways": report_takeaways,
+    "assumptions": report_assumptions,
+    "fleet": [
+        (name, cp["qty"], fmt(cp["mileage"]), f'{cp["consumption"]:g}', f'{cp["accidents_year"]:g}', fmt(cp["accident_cost"]))
+        for name, cp in custom_fleet_params.items() if cp["qty"] > 0
+    ],
+    "modules": [
+        (name, sum(fleet_quantities[group] for group in raw["groups"]), fmt(raw["capex"]), fmt(raw["opex"]))
+        for name, raw in modules_raw.items()
+    ],
+    "expenses": [tuple(row[:3]) for row in tco_table_data],
+    "video_description": (
+        f"Горизонт сравнения — {video_horizon} мес. Стартовые затраты на видеоаналитику — {fmt(video_capex)} {curr_symbol}, "
+        f"ежемесячные — {fmt(video_opex)} {curr_symbol}. Скрытые потери от ДТП "
+        f"{'учтены' if include_hidden_losses else 'не учтены'} в сравнении."
+    ),
+    "video_rows": [tuple(row.values()) for row in comparison_rows],
+    "pilot_rows": [tuple(row.values()) for row in pilot_rows],
+    "pilot_alerts": (
+        f"Проверено {reviewed_alerts} предупреждений. Ложными оказались {false_alerts} ({false_alerts / reviewed_alerts:.1%})."
+        if reviewed_alerts else ""
+    ),
+    "monthly": [(row[col_month], row[col_costs], row[col_savings], row[col_effect]) for row in payback_rows],
+}
+pdf_download.download_button(
+    "Скачать расчёт в PDF",
+    data=build_report_pdf(report_snapshot),
+    file_name="SKAI-raschet-avtoparka.pdf",
+    mime="application/pdf",
+    key="download_report_pdf",
+    icon=":material/download:",
+    on_click="ignore",
+)
 
 # ==========================================
 # 8. МЕТОДОЛОГИЯ И МАТЕМАТИЧЕСКИЙ АППАРАТ РАСЧЕТА
