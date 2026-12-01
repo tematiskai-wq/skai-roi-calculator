@@ -6,7 +6,7 @@ import plotly.express as px
 import base64
 import json
 import math
-from contextlib import nullcontext
+from contextlib import contextmanager
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -442,23 +442,31 @@ WIZARD_STEPS = (
 )
 RESULT_STEP = len(WIZARD_STEPS)
 st.session_state.setdefault("wizard_step", 0)
+st.session_state.setdefault("direct_calculator", False)
 
 
 class WizardStep:
-    def __init__(self, index):
-        self.active = st.session_state["wizard_step"] == index
+    def __init__(self, container):
+        self.container = container
 
     def input(self, widget, label, setting, default=None, *, required=False, **options):
         if required:
             label += " *"
-        return scenario_widget(getattr(st, widget) if self.active else None, label, setting, default, **options)
+        return scenario_widget(getattr(self.container, widget, None), label, setting, default, **options)
 
+    @contextmanager
     def section(self, label, *, expanded=False):
-        return st.expander(label, expanded=expanded) if self.active else nullcontext()
+        parent = self.container
+        if parent is not None:
+            self.container = parent.expander(label, expanded=expanded)
+        try:
+            yield
+        finally:
+            self.container = parent
 
     def caption(self, text):
-        if self.active:
-            st.caption(text)
+        if self.container is not None:
+            self.container.caption(text)
 
 
 st.sidebar.header("Сценарий")
@@ -477,8 +485,11 @@ with st.sidebar.expander("Сохранение и загрузка параме�
                 scenario.clear()
                 scenario.update(loaded)
                 st.session_state["last_loaded_config"] = file_bytes
-                st.session_state["wizard_step"] = 0
-                st.success("Сценарий загружен. Проверьте данные в мастере.")
+                if st.session_state["direct_calculator"]:
+                    st.success("Сценарий загружен. Проверьте параметры в боковой панели.")
+                else:
+                    st.session_state["wizard_step"] = 0
+                    st.success("Сценарий загружен. Проверьте данные в мастере.")
     export_payload = {"version": "1.5", "money_currency": "RUB", "settings": scenario.copy()}
     st.download_button(
         label="Скачать сценарий (.json)",
@@ -490,10 +501,30 @@ with st.sidebar.expander("Сохранение и загрузка параме�
 
 st.title("Платформа SKAI: Калькулятор TCO и ROI")
 active_step = st.session_state["wizard_step"]
+direct_calculator = st.session_state["direct_calculator"]
+if direct_calculator:
+    input_step = st.sidebar.selectbox(
+        "Раздел настроек", range(RESULT_STEP), format_func=lambda index: WIZARD_STEPS[index][0],
+        key="calculator_section",
+    )
+    input_container = st.sidebar
+    st.caption("Меняйте параметры в боковой панели. Результаты пересчитываются автоматически.")
+    if st.button("Пройти мастер", key="wizard_resume"):
+        st.session_state["direct_calculator"] = False
+        st.session_state["wizard_step"] = 0
+        st.rerun()
+else:
+    input_step = active_step
+    input_container = st
+
 fleet_step, operations_step, risk_step, tco_step, modules_step = (
-    WizardStep(index) for index in range(RESULT_STEP)
+    WizardStep(input_container if index == input_step else None) for index in range(RESULT_STEP)
 )
-if active_step < RESULT_STEP:
+if not direct_calculator and active_step < RESULT_STEP:
+    if st.button("Пропустить мастер и открыть калькулятор", key="wizard_skip"):
+        st.session_state["direct_calculator"] = True
+        st.rerun()
+    st.caption("Калькулятор откроется с текущими или предзаполненными параметрами.")
     step_title, step_description = WIZARD_STEPS[active_step]
     st.progress((active_step + 1) / RESULT_STEP, text=f"Шаг {active_step + 1} из {RESULT_STEP}")
     st.subheader(step_title)
@@ -757,14 +788,14 @@ if "Сервис аналитики и реагирования" in selected_mod
         }
         savings_by_cat["disp"] = disp_saving
 
-if active_step < RESULT_STEP:
+uncovered_modules = [name for name in selected_modules if not modules_raw[name]["groups"]]
+if not direct_calculator and active_step < RESULT_STEP:
     back, forward = st.columns(2)
     if back.button("Назад", key="wizard_back", disabled=active_step == 0):
         st.session_state["wizard_step"] -= 1
         st.rerun()
     final_step = active_step == RESULT_STEP - 1
     if forward.button("Показать расчёт" if final_step else "Подтвердить и продолжить", key="wizard_next", type="primary"):
-        uncovered_modules = [name for name in selected_modules if not modules_raw[name]["groups"]]
         if total_fleet_size == 0:
             st.error("Укажите хотя бы одно ТС на шаге «Состав парка».")
         elif final_step and uncovered_modules:
@@ -774,9 +805,17 @@ if active_step < RESULT_STEP:
             st.rerun()
     st.stop()
 
-if st.button("Изменить данные парка и настройки", key="wizard_edit"):
+if not direct_calculator and st.button("Изменить данные парка и настройки", key="wizard_edit"):
     st.session_state["wizard_step"] = 0
     st.rerun()
+
+if direct_calculator:
+    if total_fleet_size == 0:
+        st.warning("В разделе «Состав парка» укажите количество хотя бы для одного типа ТС.")
+        st.stop()
+    if uncovered_modules:
+        st.warning(f"В разделе «Модули» выберите группы ТС для модулей: {', '.join(uncovered_modules)}.")
+        st.stop()
 
 modules_payload = {
     name: {"capex": raw["capex"], "opex": raw["opex"], "direct": 0.0,
@@ -1012,7 +1051,7 @@ comparison_tab, threshold_tab, pilot_tab = st.tabs(
 )
 
 with comparison_tab:
-    st.caption("Выберите группы ТС, стоимость и базовую эффективность на шаге «Модули» мастера.")
+    st.caption("Выберите группы ТС, стоимость и базовую эффективность в разделе «Модули».")
     video_horizon = scenario_widget(st.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1)
     sensitivity = scenario_widget(st.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5) / 100
 
