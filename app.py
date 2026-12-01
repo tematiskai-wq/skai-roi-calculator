@@ -7,6 +7,7 @@ import base64
 import json
 import math
 from contextlib import contextmanager
+from html import escape
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -165,6 +166,141 @@ img[data-testid="stLogo"] {
 }
 .styled-tco-table tr:hover {
     background-color: #F1F5F9;
+}
+
+/* Мастер и группы полей */
+[data-testid="stMainBlockContainer"]:has(.st-key-skai-wizard) {
+    padding-top: clamp(4.4rem, 6vw, 5rem);
+}
+.st-key-skai-wizard {
+    max-width: 960px;
+    margin-inline: auto;
+}
+.st-key-skai-wizard h1 {
+    font-size: clamp(1.65rem, 3.5vw, 2.65rem);
+    letter-spacing: -0.035em;
+}
+.st-key-skai-wizard h2 {
+    font-size: clamp(1.45rem, 3vw, 2rem);
+    letter-spacing: -0.025em;
+}
+.st-key-skai-wizard .st-key-wizard_skip {
+    display: flex;
+    justify-content: flex-end;
+}
+.st-key-skai-wizard [data-testid="stBaseButton-primary"] {
+    color: #fff;
+    background: #155AD5;
+    border-color: #155AD5;
+}
+.st-key-skai-wizard [data-testid="stBaseButton-primary"]:hover {
+    background: #104AAF;
+    border-color: #104AAF;
+}
+.st-key-skai-wizard button:focus-visible {
+    outline: 2px solid #669BFA;
+    outline-offset: 3px;
+}
+.st-key-skai-wizard ol.skai-stepper {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.65rem;
+    padding: 0;
+    margin: 0.2rem 0 0;
+    list-style: none;
+    color: inherit;
+}
+.skai-stepper li {
+    min-width: 0;
+    font-size: 0.8125rem;
+    line-height: 1.3;
+    padding: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.skai-stepper li::before {
+    content: "";
+    display: block;
+    height: 0.25rem;
+    border-radius: 1rem;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    margin-bottom: 0.55rem;
+}
+.skai-stepper li[data-complete]::before {
+    background: #8FB6FA;
+}
+.skai-stepper li[aria-current="step"] {
+    font-weight: 750;
+}
+.skai-stepper li[aria-current="step"]::before {
+    background: #166EFF;
+}
+[data-testid="stVerticalBlock"][class*="st-key-skai-card-"] {
+    background: rgba(66, 133, 244, 0.09);
+    background: light-dark(#F1F5FD, #252D3C);
+    border-radius: 1.125rem;
+    padding: clamp(0.95rem, 2vw, 1.5rem);
+    gap: 1rem;
+    container-type: inline-size;
+}
+[data-testid="stVerticalBlock"].st-key-skai-card-fuel {
+    background: rgba(66, 133, 244, 0.14);
+    background: light-dark(#E9F1FF, #283651);
+}
+.skai-card-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.85rem;
+}
+.skai-card-heading h3 {
+    margin: 0;
+    padding: 0;
+    font-size: 1.02rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+.skai-card-count {
+    flex: 0 0 auto;
+    font-size: 0.78rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    background: rgba(66, 133, 244, 0.15);
+    background: light-dark(#DCE8FF, #344771);
+    border-radius: 999px;
+    padding: 0.25rem 0.65rem;
+}
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"][class*="st-key-skai-card-"] {
+    padding: 0.9rem;
+    border-radius: 0.9rem;
+}
+@container (min-width: 36rem) {
+    [data-testid="stVerticalBlock"][class*="st-key-skai-fields-"] {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem 1.25rem;
+        align-items: end;
+    }
+    [class*="st-key-skai-fields-"] > [data-testid="stElementContainer"]:has(
+        [data-testid="stCaptionContainer"], [data-testid="stRadio"]
+    ) {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 560px) {
+    .st-key-skai-wizard .st-key-wizard_skip {
+        justify-content: flex-start;
+    }
+    .st-key-skai-wizard ol.skai-stepper {
+        gap: 0.4rem;
+    }
+    .skai-stepper li span {
+        display: none;
+    }
+    .skai-stepper li::before {
+        margin-bottom: 0;
+    }
 }
 
 /* Скрытие технического iframe контроллера */
@@ -455,11 +591,16 @@ class WizardStep:
         return scenario_widget(getattr(self.container, widget, None), label, setting, default, **options)
 
     @contextmanager
-    def section(self, label):
+    def section(self, label, key, *, count=None):
         parent = self.container
         if parent is not None:
-            self.container = parent.container()
-            self.container.markdown(f"**{label}**")
+            card = parent.container(key=f"skai-card-{key}", border=False)
+            count_html = f'<span class="skai-card-count">{count} ТС</span>' if count is not None else ""
+            card.markdown(
+                f'<div class="skai-card-heading"><h3>{escape(label)}</h3>{count_html}</div>',
+                unsafe_allow_html=True,
+            )
+            self.container = card.container(key=f"skai-fields-{key}")
         try:
             yield
         finally:
@@ -500,9 +641,11 @@ with st.sidebar.expander("Сохранение и загрузка параме�
         width="stretch",
     )
 
-st.title("Платформа SKAI: Калькулятор TCO и ROI")
 active_step = st.session_state["wizard_step"]
 direct_calculator = st.session_state["direct_calculator"]
+in_wizard = not direct_calculator and active_step < RESULT_STEP
+main = st.container(key="skai-wizard") if in_wizard else st
+main.title("Платформа SKAI: Калькулятор TCO и ROI")
 if direct_calculator:
     input_step = st.sidebar.selectbox(
         "Раздел настроек", range(RESULT_STEP), format_func=lambda index: WIZARD_STEPS[index][0],
@@ -516,74 +659,86 @@ if direct_calculator:
         st.rerun()
 else:
     input_step = active_step
-    input_container = st
+    input_container = main
 
 fleet_step, operations_step, risk_step, tco_step, modules_step = (
     WizardStep(input_container if index == input_step else None) for index in range(RESULT_STEP)
 )
-if not direct_calculator and active_step < RESULT_STEP:
-    if st.button("Пропустить мастер и открыть калькулятор", key="wizard_skip"):
+if in_wizard:
+    progress_label, skip_action = main.columns([1, 3], vertical_alignment="center")
+    progress_label.caption(f"Шаг {active_step + 1} из {RESULT_STEP}")
+    if skip_action.button("Пропустить мастер и открыть калькулятор", key="wizard_skip", type="tertiary"):
         st.session_state["direct_calculator"] = True
         st.rerun()
-    st.caption("Калькулятор откроется с текущими или предзаполненными параметрами.")
+    step_items = []
+    for index, (label, _) in enumerate(WIZARD_STEPS):
+        state = ' aria-current="step"' if index == active_step else " data-complete" if index < active_step else ""
+        step_items.append(f'<li{state}><span>{escape(label)}</span></li>')
+    main.markdown(
+        f'<ol class="skai-stepper" aria-label="Этапы мастера">{"".join(step_items)}</ol>',
+        unsafe_allow_html=True,
+    )
     step_title, step_description = WIZARD_STEPS[active_step]
-    st.progress((active_step + 1) / RESULT_STEP, text=f"Шаг {active_step + 1} из {RESULT_STEP}")
-    st.subheader(step_title)
-    st.write(step_description)
-    st.caption("Поля со * обязательны. Проверьте предзаполненные значения и замените их данными вашего парка. В остальных полях можно оставить указанные допущения.")
+    main.subheader(step_title)
+    main.write(step_description)
+    main.caption("Поля со * обязательны. Проверьте предзаполненные значения и замените их данными вашего парка. В остальных полях можно оставить указанные допущения.")
 
-currency_choice = fleet_step.input("radio", "Валюта расчётов", "currency", required=True, horizontal=True,
-                                   help="Все денежные показатели будут в этой валюте. Суммы в настройках пересчитываются по фиксированному курсу калькулятора.")
+with fleet_step.section("Валюта", "currency"):
+    currency_choice = fleet_step.input("radio", "Валюта расчётов", "currency", required=True, horizontal=True,
+                                       help="Все денежные показатели будут в этой валюте. Суммы в настройках пересчитываются по фиксированному курсу калькулятора.")
 curr_symbol = "₸" if currency_choice == KZT else "₽"
-fuel_price = operations_step.input("number_input", f"Цена топлива, {curr_symbol}/л", "fuel_price", required=True, step=1.0,
-                                   help="Используйте среднюю цену за тот же период, что и данные о пробеге. Цена напрямую влияет на прогноз экономии ГСМ.")
+with operations_step.section("Стоимость топлива", "fuel"):
+    fuel_price = operations_step.input("number_input", f"Цена топлива, {curr_symbol}/л", "fuel_price", required=True, step=1.0,
+                                       help="Используйте среднюю цену за тот же период, что и данные о пробеге. Цена напрямую влияет на прогноз экономии ГСМ.")
 fleet_quantities = {}
 custom_fleet_params = {}
-for name, preset in presets.items():
-    qty = fleet_step.input("number_input", f"{name}, шт.", f"qty_input_{name}", default_qtys[name],
-                           required=True, min_value=0, step=1,
-                           help="Количество рабочих ТС в категории определяет объём затрат и стоимость оснащения. Подменные ТС учитываются отдельно.")
-    fleet_quantities[name] = qty
-    clean_name = name.split(" (")[0]
-    default_accidents = round(preset["accidents_year"] * qty / preset["fleet_size"], 1)
+with fleet_step.section("Количество ТС по категориям", "fleet-count"):
+    for group_index, (name, preset) in enumerate(presets.items()):
+        qty = fleet_step.input("number_input", f"{name}, шт.", f"qty_input_{name}", default_qtys[name],
+                               required=True, min_value=0, step=1,
+                               help="Количество рабочих ТС в категории определяет объём затрат и стоимость оснащения. Подменные ТС учитываются отдельно.")
+        fleet_quantities[name] = qty
+        clean_name = name.split(" (")[0]
+        default_accidents = round(preset["accidents_year"] * qty / preset["fleet_size"], 1)
 
-    with operations_step.section(f"{clean_name} · {qty} ТС"):
-        mileage = operations_step.input("number_input", "Пробег одного ТС в год, км", f"mil_{name}", preset["mileage"],
-                                        required=True, disabled=qty == 0, min_value=1000, step=1000,
-                                        help="Уточняет объём ГСМ и базу для сравнения аварийности на единицу пробега.")
-        consumption = operations_step.input("number_input", "Расход топлива, л/100 км", f"cons_{name}", preset["consumption"],
-                                            required=True, disabled=qty == 0, min_value=1.0, step=0.5,
-                                            help="Фактический расход по группе даёт более точный прогноз топливных затрат.")
-        maintenance = operations_step.input("number_input", f"ТО и расходники на одно ТС в год, {curr_symbol}", f"maint_{name}",
-                                            disabled=qty == 0, step=5000.0,
-                                            help="Необязательно. Фактические расходы уточняют прогноз экономии на обслуживании. Если статья неприменима, укажите 0.")
-        insurance_cost = operations_step.input("number_input", f"КАСКО и ОСАГО на одно ТС в год, {curr_symbol}", f"ins_{name}",
-                                               disabled=qty == 0, step=5000.0,
-                                               help="Необязательно. Фактическая премия уточняет базовые затраты и эффект подтверждённой страховщиком скидки. Если статьи нет, укажите 0.")
+        with operations_step.section(clean_name, f"operations-{group_index}", count=qty):
+            mileage = operations_step.input("number_input", "Пробег одного ТС в год, км", f"mil_{name}", preset["mileage"],
+                                            required=True, disabled=qty == 0, min_value=1000, step=1000,
+                                            help="Уточняет объём ГСМ и базу для сравнения аварийности на единицу пробега.")
+            consumption = operations_step.input("number_input", "Расход топлива, л/100 км", f"cons_{name}", preset["consumption"],
+                                                required=True, disabled=qty == 0, min_value=1.0, step=0.5,
+                                                help="Фактический расход по группе даёт более точный прогноз топливных затрат.")
+            maintenance = operations_step.input("number_input", f"ТО и расходники на одно ТС в год, {curr_symbol}", f"maint_{name}",
+                                                disabled=qty == 0, step=5000.0,
+                                                help="Необязательно. Фактические расходы уточняют прогноз экономии на обслуживании. Если статья неприменима, укажите 0.")
+            insurance_cost = operations_step.input("number_input", f"КАСКО и ОСАГО на одно ТС в год, {curr_symbol}", f"ins_{name}",
+                                                   disabled=qty == 0, step=5000.0,
+                                                   help="Необязательно. Фактическая премия уточняет базовые затраты и эффект подтверждённой страховщиком скидки. Если статьи нет, укажите 0.")
 
-    with risk_step.section(f"{clean_name} · {qty} ТС"):
-        accidents = risk_step.input("number_input", "ДТП по всей группе в год", f"acc_{name}", default_accidents,
-                                    required=True, disabled=qty == 0, min_value=0.0, step=0.5,
-                                    help="Укажите годовое число ДТП для всей группы. Если за период ДТП не было, введите 0.")
-        accident_cost = risk_step.input("number_input", f"Средний прямой ущерб на одно ДТП, {curr_symbol}", f"acost_{name}",
-                                        required=accidents > 0, disabled=qty == 0, step=5000.0,
-                                        help="Средняя сумма ремонта и франшиз, приходящаяся на ваш парк. Простой и тяжёлые ДТП можно учесть отдельно. Если прямых расходов не было, укажите 0.")
+        with risk_step.section(clean_name, f"risk-{group_index}", count=qty):
+            accidents = risk_step.input("number_input", "ДТП по всей группе в год", f"acc_{name}", default_accidents,
+                                        required=True, disabled=qty == 0, min_value=0.0, step=0.5,
+                                        help="Укажите годовое число ДТП для всей группы. Если за период ДТП не было, введите 0.")
+            accident_cost = risk_step.input("number_input", f"Средний прямой ущерб на одно ДТП, {curr_symbol}", f"acost_{name}",
+                                            required=accidents > 0, disabled=qty == 0, step=5000.0,
+                                            help="Средняя сумма ремонта и франшиз, приходящаяся на ваш парк. Простой и тяжёлые ДТП можно учесть отдельно. Если прямых расходов не было, укажите 0.")
 
-    custom_fleet_params[name] = {
-        "qty": qty, "mileage": mileage, "consumption": consumption,
-        "maintenance": maintenance, "accidents_year": accidents if qty > 0 else 0.0,
-        "accident_cost": accident_cost, "insurance_cost": insurance_cost,
-        "base_eff_fuel": preset["base_eff_fuel"],
-    }
+        custom_fleet_params[name] = {
+            "qty": qty, "mileage": mileage, "consumption": consumption,
+            "maintenance": maintenance, "accidents_year": accidents if qty > 0 else 0.0,
+            "accident_cost": accident_cost, "insurance_cost": insurance_cost,
+            "base_eff_fuel": preset["base_eff_fuel"],
+        }
+
 
 total_fleet_size = sum(fleet_quantities.values())
-with fleet_step.section("Дополнительно · Оснащение парка"):
+with fleet_step.section("Дополнительно · Оснащение парка", "fleet-gps"):
     gps_installed = fleet_step.input(
         "radio", "Наличие GPS-оборудования", "has_gps_status",
         help="Если GPS уже установлен, базовый мониторинг считает затраты на переход и экономию с учётом имеющегося оборудования.",
     ) == GPS_OPTIONS[1]
 
-with risk_step.section("Дополнительно · Предотвратимые и тяжёлые ДТП"):
+with risk_step.section("Дополнительно · Предотвратимые и тяжёлые ДТП", "risk-assumptions"):
     driver_fault_slider = risk_step.input("slider", "Доля ДТП по вине водителей компании, %", "driver_fault_pct", 70,
                                           min_value=0, max_value=100, step=5,
                                           help="Данные разбора ДТП уточняют долю аварий, на которую может повлиять видеоаналитика. Значение по умолчанию — 70%.")
@@ -598,9 +753,10 @@ with risk_step.section("Дополнительно · Предотвратимы
                                                2.5, min_value=0.1, step=0.5,
                                                help="Помогает перевести редкий убыток в среднемесячную оценку риска.")
 
-calc_mode = tco_step.input("radio", "Модель расчёта", "calc_mode", required=True,
-                           help="Полный TCO включает простой, ФОТ и штрафы. Прямой режим подходит, если вы хотите оценить эффект без этих допущений.")
-with tco_step.section("Дополнительно · Водители, диспетчеризация и штрафы"):
+with tco_step.section("Режим прогноза", "tco-mode"):
+    calc_mode = tco_step.input("radio", "Модель расчёта", "calc_mode", required=True,
+                               help="Полный TCO включает простой, ФОТ и штрафы. Прямой режим подходит, если вы хотите оценить эффект без этих допущений.")
+with tco_step.section("Дополнительно · Водители, диспетчеризация и штрафы", "tco-personnel"):
     emp_salary = tco_step.input("number_input", f"ФОТ на одного водителя в месяц, {curr_symbol}", "emp_salary", step=5000.0,
                                 help="Уточняет расходы на персонал за дни простоя после ДТП.")
     downtime_daily_loss = tco_step.input("number_input", f"Потери за день простоя одного ТС, {curr_symbol}", "downtime_loss_per_day",
@@ -620,7 +776,7 @@ with tco_step.section("Дополнительно · Водители, дисп�
     time_manager_accident = 8
     time_manager_fine = 0.5
 
-with tco_step.section("Дополнительно · Резервный парк"):
+with tco_step.section("Дополнительно · Резервный парк", "tco-reserve"):
     reserve_fleet_qty = 0
     reserve_cost_per_month = 0.0
     if tco_step.input("checkbox", "Есть резервный автопарк", "use_reserve_fleet",
@@ -631,7 +787,7 @@ with tco_step.section("Дополнительно · Резервный парк
                                                "reserve_cost_per_month", step=2000.0,
                                                help="Амортизация, налоги, страхование и обслуживание уточняют базовый TCO парка.")
 
-with tco_step.section("Дополнительно · Страховая скидка"):
+with tco_step.section("Дополнительно · Страховая скидка", "tco-insurance"):
     insurance_discount = tco_step.input("slider", "Скидка на КАСКО и ОСАГО, %", "insurance_discount", 20, min_value=0, max_value=40,
                                          step=5, help="Для консервативного прогноза укажите 0, если страховщик ещё не подтвердил скидку.") / 100
     insurance_start_month = tco_step.input("number_input", "Первый месяц действия скидки", "insurance_start_month", 13, min_value=1,
@@ -717,7 +873,7 @@ def module_targets(module):
 
 
 if "Базовый Мониторинг" in selected_modules:
-    with modules_step.section("Модуль: Базовый Мониторинг"):
+    with modules_step.section("Модуль: Базовый Мониторинг", "module-monitoring"):
         capex_label = "Затраты на аудит/перевод 1 ТС" if gps_installed else "Затраты на трекер + монтаж 1 ТС"
         capex = modules_step.input("number_input", f"{capex_label} ({curr_symbol})", f"b_cap_{gps_installed}", required=True, step=500.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "b_op", required=True, step=50.0)
@@ -738,7 +894,7 @@ if "Базовый Мониторинг" in selected_modules:
         savings_by_cat["fines"] = fines_saving
 
 video_name = "Видеоаналитика"
-with modules_step.section("Модуль: Видеоаналитика"):
+with modules_step.section("Модуль: Видеоаналитика", "module-video"):
     if video_name not in selected_modules:
         modules_step.caption("Параметры используются для сравнения сценариев в блоке оценки видеоаналитики.")
     capex = modules_step.input("number_input", f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", required=video_name in selected_modules, step=5000.0)
@@ -751,7 +907,7 @@ if video_name in selected_modules:
     modules_raw[video_name] = video_settings
 
 if "Безопасное вождение" in selected_modules:
-    with modules_step.section("Модуль: Безопасное вождение"):
+    with modules_step.section("Модуль: Безопасное вождение", "module-scoring"):
         capex = modules_step.input("number_input", f"Стоимость модуля на 1 ТС ({curr_symbol})", "sd_cap", required=True, step=1000.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "sd_op", required=True, step=50.0)
         acc_eff = modules_step.input("slider", "Снижение аварийности от скоринга (%)", "sd_eff_acc", 75, min_value=0, max_value=100, step=5,
@@ -767,7 +923,7 @@ if "Безопасное вождение" in selected_modules:
         }
 
 if "Контроль топлива" in selected_modules:
-    with modules_step.section("Модуль: Контроль топлива"):
+    with modules_step.section("Модуль: Контроль топлива", "module-fuel"):
         capex = modules_step.input("number_input", f"Стоимость ДУТ на 1 ТС ({curr_symbol})", "f_cap", required=True, step=2000.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "f_op", required=True, step=50.0)
         fuel_eff = modules_step.input("slider", "Прямая экономия ГСМ (сливы/карты) (%)", "f_eff", 10.0, min_value=0.0, max_value=100.0, step=0.5,
@@ -778,7 +934,7 @@ if "Контроль топлива" in selected_modules:
         }
 
 if "Сервис аналитики и реагирования" in selected_modules:
-    with modules_step.section("Сервис аналитики и реагирования"):
+    with modules_step.section("Сервис аналитики и реагирования", "module-service"):
         capex = modules_step.input("number_input", f"Единовременные затраты ({curr_symbol})", "s_cap", required=True, step=10000.0)
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "s_op", required=True, step=100.0)
         eff_disp = modules_step.input("slider", "Сокращение затрат на ФОТ диспетчеров (%)", "s_eff_disp", 60, min_value=0, max_value=100, step=5,
@@ -790,17 +946,17 @@ if "Сервис аналитики и реагирования" in selected_mod
         savings_by_cat["disp"] = disp_saving
 
 uncovered_modules = [name for name in selected_modules if not modules_raw[name]["groups"]]
-if not direct_calculator and active_step < RESULT_STEP:
-    back, forward = st.columns(2)
-    if back.button("Назад", key="wizard_back", disabled=active_step == 0):
+if in_wizard:
+    back, forward = main.columns(2)
+    if back.button("Назад", key="wizard_back", disabled=active_step == 0, width="stretch"):
         st.session_state["wizard_step"] -= 1
         st.rerun()
     final_step = active_step == RESULT_STEP - 1
-    if forward.button("Показать расчёт" if final_step else "Подтвердить и продолжить", key="wizard_next", type="primary"):
+    if forward.button("Показать расчёт" if final_step else "Подтвердить и продолжить", key="wizard_next", type="primary", width="stretch"):
         if total_fleet_size == 0:
-            st.error("Укажите хотя бы одно ТС на шаге «Состав парка».")
+            main.error("Укажите хотя бы одно ТС на шаге «Состав парка».")
         elif final_step and uncovered_modules:
-            st.error(f"Выберите хотя бы одну группу с ненулевым количеством ТС для модулей: {', '.join(uncovered_modules)}.")
+            main.error(f"Выберите хотя бы одну группу с ненулевым количеством ТС для модулей: {', '.join(uncovered_modules)}.")
         else:
             st.session_state["wizard_step"] += 1
             st.rerun()
