@@ -5,6 +5,7 @@ import numpy as np
 import plotly.express as px
 import base64
 import json
+import math
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -289,174 +290,171 @@ default_qtys = {
     "Легкий коммерческий транспорт / Корпоративные авто": 15
 }
 
-monetary_keys = [
-    "fuel_price", "emp_salary", "downtime_loss_per_day", "disp_salary", 
-    "fine_avg_cost", "s_cap", "s_op", "b_cap", "b_op", "v_cap", "v_op", 
-    "sd_cap", "sd_op", "f_cap", "f_op", "reserve_cost_per_month", "total_loss_cost"
-]
-for name in presets.keys():
-    monetary_keys.extend([f"maint_{name}", f"acost_{name}", f"ins_{name}"])
+RUB, KZT = "₽ (RUB)", "₸ (KZT)"
+KZT_PER_RUB = 6.13
+DIRECT_MODE = "Прямой экономический эффект (Классический)"
+TCO_MODE = "Полный TCO расчет (С учетом скрытых потерь, резерва и ФОТ)"
+GPS_OPTIONS = ("GPS-оборудование отсутствует", "GPS уже установлен на ТС")
+MODULE_TARGET_PREFIXES = {
+    "Видеоаналитика": "va",
+    "Базовый Мониторинг": "b",
+    "Безопасное вождение": "sd",
+    "Контроль топлива": "f",
+}
+available_modules = [*MODULE_TARGET_PREFIXES, "Сервис аналитики и реагирования"]
 
-# ==========================================
-# 2. ИНИЦИАЛИЗАЦИЯ СОСТОЯНИЯ (SESSION STATE)
-# ==========================================
-st.session_state.setdefault("initialized", True)
-st.session_state.setdefault("prev_currency", "₽ (RUB)")
-st.session_state.setdefault("fuel_price", 65.0)
+money_defaults = {
+    "fuel_price": 65, "emp_salary": 100000, "downtime_loss_per_day": 0,
+    "disp_salary": 80000, "fine_avg_cost": 500, "reserve_cost_per_month": 25000,
+    "total_loss_cost": 2500000, "b_cap_False": 15000, "b_cap_True": 2500,
+    "b_op": 400, "s_cap": 40000, "s_op": 900, "v_cap": 120000, "v_op": 2000,
+    "sd_cap": 10000, "sd_op": 500, "f_cap": 25000, "f_op": 600,
+}
+numeric_settings = {
+    "reserve_fleet_qty": (int, 1, None), "total_loss_freq_years": (float, 0.1, None),
+    "disp_qty": (float, 0, None), "downtime_days": (int, 0, None),
+    "fines_per_car_year": (int, 0, None), "insurance_start_month": (int, 1, None),
+    "driver_fault_pct": (int, 0, 100), "insurance_discount": (int, 0, 40),
+    "s_eff_disp": (int, 0, 100), "v_eff_acc": (int, 0, 100),
+    "sd_eff_acc": (int, 0, 100), "sd_eff_fuel": (float, 0, 25),
+    "sd_eff_to": (int, 0, 40), "f_eff": (float, 0, 100),
+}
+boolean_defaults = {"use_reserve_fleet": True, "include_total_loss": True}
+for module in available_modules:
+    boolean_defaults[f"module_{module}"] = module in ("Видеоаналитика", "Базовый Мониторинг")
+for gps in (False, True):
+    numeric_settings[f"eff_fuel_{gps}"] = (float, 0, 20)
+    numeric_settings[f"eff_to_{gps}"] = (float, 0, 15)
+    numeric_settings[f"eff_fines_{gps}"] = (int, 0, 100)
+for name, preset in presets.items():
+    for suffix, field in (("maint", "maintenance"), ("acost", "accident_cost"), ("ins", "insurance_cost")):
+        money_defaults[f"{suffix}_{name}"] = preset[field]
+    numeric_settings[f"qty_input_{name}"] = (int, 0, None)
+    numeric_settings[f"mil_{name}"] = (int, 1000, None)
+    numeric_settings[f"cons_{name}"] = (float, 1, None)
+    numeric_settings[f"acc_{name}"] = (float, 0, None)
+    for prefix in MODULE_TARGET_PREFIXES.values():
+        boolean_defaults[f"{prefix}_target_{name}"] = prefix in ("b", "sd") or "Легк" not in name
 
-# Числовые проценты хранятся строго как int
-st.session_state.setdefault("driver_fault_pct", 70)
-st.session_state.setdefault("use_reserve_fleet", True)
-st.session_state.setdefault("reserve_fleet_qty", 10)
-st.session_state.setdefault("reserve_cost_per_month", 25000)
-st.session_state.setdefault("include_total_loss", True)
-st.session_state.setdefault("total_loss_cost", 2500000)
-st.session_state.setdefault("total_loss_freq_years", 2.5)
+choice_settings = {"currency": (RUB, KZT), "has_gps_status": GPS_OPTIONS, "calc_mode": (DIRECT_MODE, TCO_MODE)}
+scenario = st.session_state.setdefault("scenario", {})
 
-st.session_state.setdefault("emp_salary", 100000)
-st.session_state.setdefault("downtime_loss_per_day", 0)
-st.session_state.setdefault("disp_salary", 80000)
-st.session_state.setdefault("fine_avg_cost", 500)
-st.session_state.setdefault("s_cap", 40000)
-st.session_state.setdefault("s_op", 900)
 
-for name, p_default in presets.items():
-    st.session_state.setdefault(f"maint_{name}", p_default["maintenance"])
-    st.session_state.setdefault(f"acost_{name}", p_default["accident_cost"])
-    st.session_state.setdefault(f"ins_{name}", p_default["insurance_cost"])
+def parse_config(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("ожидается объект JSON")
+    if payload.get("version") == "1.5":
+        if payload.get("money_currency", "RUB") != "RUB":
+            raise ValueError("денежные значения в файле должны быть в RUB")
+        fields = payload.get("settings")
+        if not isinstance(fields, dict):
+            raise ValueError("отсутствуют настройки сценария")
+    elif payload.get("version") in (None, "1.4"):
+        legacy_currency = payload.get("currency", RUB)
+        rate = KZT_PER_RUB if legacy_currency == KZT else 1
+        fields = {"currency": legacy_currency}
+        for key in (*money_defaults, *numeric_settings, *boolean_defaults):
+            if key in payload:
+                fields[key] = payload[key] / rate if key in money_defaults else payload[key]
+        if not fields.get("use_reserve_fleet", True) and fields.get("reserve_fleet_qty") == 0:
+            fields.pop("reserve_fleet_qty")
+            fields.pop("reserve_cost_per_month", None)
+        for module, groups in payload.get("module_targets", {}).items():
+            if module in MODULE_TARGET_PREFIXES:
+                if not isinstance(groups, list) or any(group not in presets for group in groups):
+                    raise ValueError(f"неизвестная группа ТС в модуле «{module}»")
+                for name in presets:
+                    fields[f"{MODULE_TARGET_PREFIXES[module]}_target_{name}"] = name in groups
+        for name, group in payload.get("fleet_params", {}).items():
+            if name not in presets:
+                continue
+            for suffix, field in (("qty_input", "qty"), ("mil", "mileage"), ("cons", "consumption"),
+                                  ("maint", "maintenance"), ("acc", "accidents_year"),
+                                  ("acost", "accident_cost"), ("ins", "insurance_cost")):
+                if field in group:
+                    key = f"{suffix}_{name}"
+                    fields[key] = group[field] / rate if key in money_defaults else group[field]
+    else:
+        raise ValueError("неподдерживаемая версия конфигурации")
 
-st.session_state.setdefault("b_cap", 15000)
-st.session_state.setdefault("b_op", 400)
-st.session_state.setdefault("v_cap", 120000)
-st.session_state.setdefault("v_op", 2000)
-st.session_state.setdefault("sd_cap", 10000)
-st.session_state.setdefault("sd_op", 500)
-st.session_state.setdefault("f_cap", 25000)
-st.session_state.setdefault("f_op", 600)
+    validated = {}
+    for key, value in fields.items():
+        if key in boolean_defaults:
+            if type(value) is not bool:
+                raise ValueError(f"некорректное значение поля «{key}»")
+        elif key in choice_settings:
+            if value not in choice_settings[key]:
+                raise ValueError(f"неизвестное значение поля «{key}»")
+        elif key in money_defaults or key in numeric_settings:
+            kind, minimum, maximum = numeric_settings.get(key, (float, 0, None))
+            if (type(value) not in (int, float) or not math.isfinite(value) or value > 2**53 - 1
+                    or value < minimum or (maximum is not None and value > maximum)
+                    or (kind is int and value != int(value))):
+                raise ValueError(f"некорректное число в поле «{key}»")
+            value = kind(value)
+        else:
+            continue
+        validated[key] = value
+    return validated
+
+
+def remember_widget(setting, widget_key, rate):
+    value = st.session_state[widget_key]
+    st.session_state["scenario"][setting] = value / rate if setting in money_defaults else value
+
+
+def scenario_widget(render, label, setting, default=None, **options):
+    widget_key = f"scenario_widget_{setting}"
+    rate = KZT_PER_RUB if scenario.get("currency") == KZT else 1
+    if setting in money_defaults:
+        default = money_defaults[setting]
+        options.setdefault("min_value", 0.0)
+        options.setdefault("format", "%.2f")
+    elif setting in boolean_defaults:
+        default = boolean_defaults[setting]
+    elif setting in choice_settings:
+        options["options"] = choice_settings[setting]
+        default = choice_settings[setting][0]
+    value = scenario.get(setting, default)
+    st.session_state[widget_key] = float(value * rate) if setting in money_defaults else value
+    return render(label, key=widget_key, on_change=remember_widget, args=(setting, widget_key, rate), **options)
+
 
 def fmt(val):
     return f"{val:,.0f}".replace(",", " ")
 
-# ==========================================
-# 3. САЙДБАР: КОНФИГУРАЦИЯ И ПАРАМЕТРЫ
-# ==========================================
-st.sidebar.header("Параметры и конфигурация")
 
-# --- ЭКСПОРТ И ИМПОРТ ПАРАМЕТРОВ (JSON) ---
+st.sidebar.header("Параметры и конфигурация")
 with st.sidebar.expander("Сохранение и загрузка параметров", expanded=False):
     uploaded_config = st.file_uploader("Загрузить файл конфигурации (.json)", type=["json"], key="fleet_config_uploader")
-    if uploaded_config is not None:
+    if uploaded_config is None:
+        st.session_state.pop("last_loaded_config", None)
+    else:
         file_bytes = uploaded_config.getvalue()
-        if st.session_state.get("last_loaded_config_hash") != hash(file_bytes):
+        if st.session_state.get("last_loaded_config") != file_bytes:
             try:
-                config_json = json.loads(file_bytes.decode("utf-8"))
-                
-                # Глобальные параметры
-                if "currency" in config_json: st.session_state["prev_currency"] = config_json["currency"]
-                if "fuel_price" in config_json: st.session_state["fuel_price"] = float(config_json["fuel_price"])
-                
-                if "driver_fault_pct" in config_json:
-                    st.session_state["driver_fault_pct"] = int(config_json["driver_fault_pct"])
-                    st.session_state["driver_fault_slider"] = int(config_json["driver_fault_pct"])
-                if "use_reserve_fleet" in config_json: st.session_state["use_reserve_fleet"] = bool(config_json["use_reserve_fleet"])
-                if "reserve_fleet_qty" in config_json: st.session_state["reserve_fleet_qty"] = int(config_json["reserve_fleet_qty"])
-                if "reserve_cost_per_month" in config_json: st.session_state["reserve_cost_per_month"] = int(config_json["reserve_cost_per_month"])
-                if "include_total_loss" in config_json: st.session_state["include_total_loss"] = bool(config_json["include_total_loss"])
-                if "total_loss_cost" in config_json: st.session_state["total_loss_cost"] = int(config_json["total_loss_cost"])
-                if "emp_salary" in config_json: st.session_state["emp_salary"] = int(config_json["emp_salary"])
-                if "downtime_loss_per_day" in config_json: st.session_state["downtime_loss_per_day"] = int(config_json["downtime_loss_per_day"])
-                if "disp_salary" in config_json: st.session_state["disp_salary"] = int(config_json["disp_salary"])
-                if "fine_avg_cost" in config_json: st.session_state["fine_avg_cost"] = int(config_json["fine_avg_cost"])
-                
-                # Загрузка адресации модулей по типам ТС
-                mod_targets = config_json.get("module_targets", {})
-                for m_key, g_list in mod_targets.items():
-                    prefix = "va" if m_key == "Видеоаналитика" else ("f" if m_key == "Контроль топлива" else ("b" if m_key == "Базовый Мониторинг" else "sd"))
-                    for g_name in presets.keys():
-                        st.session_state[f"{prefix}_target_{g_name}"] = (g_name in g_list)
-                
-                # Группы ТС
-                fleet_data = config_json.get("fleet_params", {})
-                for group_name, g_params in fleet_data.items():
-                    if group_name in presets:
-                        qty_val = int(g_params.get("qty", default_qtys[group_name]))
-                        st.session_state[f"qty_input_{group_name}"] = qty_val
-                        st.session_state[f"prev_qty_{group_name}"] = qty_val
-                        st.session_state[f"mil_{group_name}"] = int(g_params.get("mileage", presets[group_name]["mileage"]))
-                        st.session_state[f"cons_{group_name}"] = float(g_params.get("consumption", presets[group_name]["consumption"]))
-                        st.session_state[f"maint_{group_name}"] = int(g_params.get("maintenance", presets[group_name]["maintenance"]))
-                        st.session_state[f"acc_{group_name}"] = float(g_params.get("accidents_year", 0.0))
-                        st.session_state[f"acost_{group_name}"] = int(g_params.get("accident_cost", presets[group_name]["accident_cost"]))
-                        st.session_state[f"ins_{group_name}"] = int(g_params.get("insurance_cost", presets[group_name]["insurance_cost"]))
-                
-                st.session_state["last_loaded_config_hash"] = hash(file_bytes)
+                loaded = parse_config(json.loads(file_bytes.decode("utf-8")))
+            except (ValueError, TypeError, AttributeError, OverflowError) as exc:
+                st.error(f"Ошибка чтения файла: {exc}")
+            else:
+                scenario.clear()
+                scenario.update(loaded)
+                st.session_state["last_loaded_config"] = file_bytes
                 st.success("Параметры успешно применены!")
-                st.rerun()
-            except Exception as e:
-                st.error(f"Ошибка чтения файла: {e}")
-
-    # Экспорт конфигурации (схема v1.4)
-    export_payload = {
-        "version": "1.4",
-        "currency": st.session_state.get("prev_currency", "₽ (RUB)"),
-        "fuel_price": st.session_state.get("fuel_price", 65.0),
-        "driver_fault_pct": int(st.session_state.get("driver_fault_pct", 70)),
-        "use_reserve_fleet": bool(st.session_state.get("use_reserve_fleet", True)),
-        "reserve_fleet_qty": int(st.session_state.get("reserve_fleet_qty", 10)),
-        "reserve_cost_per_month": int(st.session_state.get("reserve_cost_per_month", 25000)),
-        "include_total_loss": bool(st.session_state.get("include_total_loss", True)),
-        "total_loss_cost": int(st.session_state.get("total_loss_cost", 2500000)),
-        "emp_salary": int(st.session_state.get("emp_salary", 100000)),
-        "downtime_loss_per_day": int(st.session_state.get("downtime_loss_per_day", 0)),
-        "disp_salary": int(st.session_state.get("disp_salary", 80000)),
-        "fine_avg_cost": int(st.session_state.get("fine_avg_cost", 500)),
-        "module_targets": {
-            "Видеоаналитика": [g for g in presets.keys() if st.session_state.get(f"va_target_{g}", "Легк" not in g)],
-            "Контроль топлива": [g for g in presets.keys() if st.session_state.get(f"f_target_{g}", "Легк" not in g)],
-            "Базовый Мониторинг": [g for g in presets.keys() if st.session_state.get(f"b_target_{g}", True)],
-            "Безопасное вождение": [g for g in presets.keys() if st.session_state.get(f"sd_target_{g}", True)]
-        },
-        "fleet_params": {}
-    }
-
-    for name in presets.keys():
-        export_payload["fleet_params"][name] = {
-            "qty": st.session_state.get(f"qty_input_{name}", default_qtys[name]),
-            "mileage": st.session_state.get(f"mil_{name}", presets[name]["mileage"]),
-            "consumption": st.session_state.get(f"cons_{name}", presets[name]["consumption"]),
-            "maintenance": st.session_state.get(f"maint_{name}", presets[name]["maintenance"]),
-            "accidents_year": st.session_state.get(f"acc_{name}", round(presets[name]["accidents_year"] * (default_qtys[name] / presets[name]["fleet_size"]), 1)),
-            "accident_cost": st.session_state.get(f"acost_{name}", presets[name]["accident_cost"]),
-            "insurance_cost": st.session_state.get(f"ins_{name}", presets[name]["insurance_cost"])
-        }
-
+    export_payload = {"version": "1.5", "money_currency": "RUB", "settings": scenario.copy()}
     st.download_button(
-        label="Скачать параметры парка (.json)",
-        data=json.dumps(export_payload, ensure_ascii=False, indent=2),
+        label="Скачать сценарий (.json)",
+        data=json.dumps(export_payload, ensure_ascii=False, indent=2, allow_nan=False),
         file_name="skai_fleet_parameters.json",
         mime="application/json",
-        use_container_width=True
+        width="stretch",
     )
 
 st.sidebar.markdown("---")
-
-# ВАЛЮТА И СТОИМОСТЬ ТОПЛИВА
-currency_choice = st.sidebar.radio("Валюта расчетов:", ["₽ (RUB)", "₸ (KZT)"], horizontal=True)
-is_kzt = "KZT" in currency_choice
+currency_choice = scenario_widget(st.sidebar.radio, "Валюта расчетов:", "currency", horizontal=True)
+is_kzt = currency_choice == KZT
 curr_symbol = "₸" if is_kzt else "₽"
-
-if currency_choice != st.session_state["prev_currency"]:
-    factor = 6.13 if is_kzt else (1 / 6.13)
-    for k in monetary_keys:
-        if k in st.session_state:
-            if k == "fuel_price":
-                st.session_state[k] = round(st.session_state[k] * factor, 1)
-            else:
-                st.session_state[k] = round(st.session_state[k] * factor)
-    st.session_state["prev_currency"] = currency_choice
-
-st.session_state["fuel_price"] = st.sidebar.number_input(f"Цена топлива ({curr_symbol}/литр)", min_value=1.0, value=float(st.session_state["fuel_price"]), step=1.0)
-fuel_price = st.session_state["fuel_price"]
+fuel_price = scenario_widget(st.sidebar.number_input, f"Цена топлива ({curr_symbol}/литр)", "fuel_price", step=1.0)
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("Состав и параметры ТС")
@@ -466,36 +464,27 @@ custom_fleet_params = {}
 
 # Настройки отображаются ВСЕГДА для всех категорий ТС
 for name, p_default in presets.items():
-    qty = st.sidebar.number_input(f"{name} (шт):", min_value=0, value=default_qtys[name], step=5, key=f"qty_input_{name}")
+    qty = scenario_widget(st.sidebar.number_input, f"{name} (шт):", f"qty_input_{name}", default_qtys[name], min_value=0, step=5)
     fleet_quantities[name] = qty
     clean_name = name.split(" (")[0]
-    
-    prev_qty_key = f"prev_qty_{name}"
-    acc_key = f"acc_{name}"
-    
-    if prev_qty_key not in st.session_state:
-        st.session_state[prev_qty_key] = qty
-        st.session_state[acc_key] = float(round(p_default["accidents_year"] * (qty / p_default["fleet_size"]), 1)) if p_default["fleet_size"] > 0 else 0.0
-    elif st.session_state[prev_qty_key] != qty:
-        st.session_state[acc_key] = float(round(p_default["accidents_year"] * (qty / p_default["fleet_size"]), 1)) if p_default["fleet_size"] > 0 else 0.0
-        st.session_state[prev_qty_key] = qty
-    
+    default_accidents = round(p_default["accidents_year"] * qty / p_default["fleet_size"], 1)
+
     with st.sidebar.expander(f"Настройки: {clean_name}", expanded=False):
         if qty == 0:
-            st.info("Количество ТС данной категории установлено на 0 шт. Настройки сохраняются для расчета потенциальных сценариев.")
-        
-        mileage = st.number_input("Пробег 1 ТС в год (км)", min_value=1000, value=p_default["mileage"], step=5000, key=f"mil_{name}")
-        consumption = st.number_input("Расход (л/100 км)", min_value=1.0, value=p_default["consumption"], step=0.5, key=f"cons_{name}")
-        maintenance = st.number_input(f"ТО + расходники 1 ТС/год ({curr_symbol})", min_value=0, value=int(st.session_state[f"maint_{name}"]), step=5000, key=f"maint_{name}")
-        accidents = st.number_input("ДТП этой группы в год (шт)", min_value=0.0, step=0.5, key=acc_key)
-        accident_cost = st.number_input(f"Ущерб/франшиза 1 ДТП ({curr_symbol})", min_value=0, value=int(st.session_state[f"acost_{name}"]), step=5000, key=f"acost_{name}")
-        insurance_cost = st.number_input(f"КАСКО и ОСАГО на 1 ТС в год ({curr_symbol})", min_value=0, value=int(st.session_state[f"ins_{name}"]), step=5000, key=f"ins_{name}")
-    
+            st.info("Группа с 0 ТС исключена из расчета. Ее настройки сохраняются.")
+
+        mileage = scenario_widget(st.number_input, "Пробег 1 ТС в год (км)", f"mil_{name}", p_default["mileage"], min_value=1000, step=5000)
+        consumption = scenario_widget(st.number_input, "Расход (л/100 км)", f"cons_{name}", p_default["consumption"], min_value=1.0, step=0.5)
+        maintenance = scenario_widget(st.number_input, f"ТО + расходники 1 ТС/год ({curr_symbol})", f"maint_{name}", step=5000.0)
+        accidents = scenario_widget(st.number_input, "ДТП этой группы в год (шт)", f"acc_{name}", default_accidents, min_value=0.0, step=0.5)
+        accident_cost = scenario_widget(st.number_input, f"Ущерб/франшиза 1 ДТП ({curr_symbol})", f"acost_{name}", step=5000.0)
+        insurance_cost = scenario_widget(st.number_input, f"КАСКО и ОСАГО на 1 ТС в год ({curr_symbol})", f"ins_{name}", step=5000.0)
+
     custom_fleet_params[name] = {
-        "qty": qty, "mileage": mileage, "consumption": consumption, 
-        "maintenance": maintenance, "accidents_year": accidents, 
+        "qty": qty, "mileage": mileage, "consumption": consumption,
+        "maintenance": maintenance, "accidents_year": accidents if qty > 0 else 0.0,
         "accident_cost": accident_cost, "insurance_cost": insurance_cost,
-        **{k: v for k, v in p_default.items() if "eff" in k}
+        "base_eff_fuel": p_default["base_eff_fuel"],
     }
 
 total_fleet_size = sum(fleet_quantities.values())
@@ -510,62 +499,58 @@ st.sidebar.markdown("---")
 st.sidebar.subheader("Управление TCO и персоналом")
 
 with st.sidebar.expander("Потери бэк-офиса и простои персонала", expanded=False):
-    st.session_state["emp_salary"] = st.number_input(f"Затраты на 1 водителя в месяц (ФОТ, {curr_symbol})", value=int(st.session_state["emp_salary"]), step=5000)
-    st.session_state["downtime_loss_per_day"] = st.number_input(f"Потери от 1 дня простоя 1 ТС ({curr_symbol}/день)", value=int(st.session_state["downtime_loss_per_day"]), step=1000)
-    st.caption("Если используется подменный транспорт — укажите 0 ₽ (затраты учитываются в блоке резервного автопарка).")
+    emp_salary = scenario_widget(st.number_input, f"Затраты на 1 водителя в месяц (ФОТ, {curr_symbol})", "emp_salary", step=5000.0)
+    downtime_daily_loss = scenario_widget(st.number_input, f"Потери от 1 дня простоя 1 ТС ({curr_symbol}/день)", "downtime_loss_per_day", step=1000.0)
+    st.caption(f"Если используется подменный транспорт, укажите 0 {curr_symbol}. Затраты учитываются в блоке резервного автопарка.")
 
     st.markdown("**Диспетчеризация и администрирование**")
-    st.session_state["disp_salary"] = st.number_input(f"ФОТ 1 диспетчера парка в месяц ({curr_symbol})", value=int(st.session_state["disp_salary"]), step=5000)
+    disp_salary = scenario_widget(st.number_input, f"ФОТ 1 диспетчера парка в месяц ({curr_symbol})", "disp_salary", step=5000.0)
     calculated_disp_qty = max(1.0, round(total_fleet_size / 25, 1))
-    disp_qty = st.number_input("Текущее кол-во диспетчеров в штате (база)", value=float(calculated_disp_qty), step=0.5)
-    manager_hourly_rate = round(st.session_state["disp_salary"] / 168)
-    st.caption(f"Себестоимость часа работы бэк-офиса: {manager_hourly_rate} {curr_symbol}/час.")
-    
-    downtime_days = st.number_input("Средний простой ТС после ДТП (дней)", value=14, step=1)
+    disp_qty = scenario_widget(st.number_input, "Текущее кол-во диспетчеров в штате (база)", "disp_qty", calculated_disp_qty, min_value=0.0, step=0.5)
+    manager_hourly_rate = disp_salary / 168
+    st.caption(f"Себестоимость часа работы бэк-офиса: {fmt(manager_hourly_rate)} {curr_symbol}/час.")
+
+    downtime_days = scenario_widget(st.number_input, "Средний простой ТС после ДТП (дней)", "downtime_days", 14, min_value=0, step=1)
     time_manager_accident = 8
-    
+
     st.markdown("**Штрафы автопарка**")
-    fines_per_car_year = st.number_input("Кол-во штрафов на 1 ТС в год (база)", value=12, step=2)
-    st.session_state["fine_avg_cost"] = st.number_input(f"Средняя стоимость 1 штрафа ({curr_symbol})", value=int(st.session_state["fine_avg_cost"]), step=100)
+    fines_per_car_year = scenario_widget(st.number_input, "Кол-во штрафов на 1 ТС в год (база)", "fines_per_car_year", 12, min_value=0, step=2)
+    fine_avg_cost = scenario_widget(st.number_input, f"Средняя стоимость 1 штрафа ({curr_symbol})", "fine_avg_cost", step=100.0)
     time_manager_fine = 0.5
 
-# РЕЗЕРВНЫЙ АВТОПАРК (Вариант Г)
 with st.sidebar.expander("Резервный автопарк", expanded=True):
-    st.session_state["use_reserve_fleet"] = st.checkbox("В компании содержится резервный автопарк", value=st.session_state["use_reserve_fleet"])
-    if st.session_state["use_reserve_fleet"]:
-        st.session_state["reserve_fleet_qty"] = st.number_input("Количество ТС в резервном парке (шт)", min_value=1, value=int(st.session_state["reserve_fleet_qty"]), step=1)
-        st.session_state["reserve_cost_per_month"] = st.number_input(f"Стоимость владения 1 резервным ТС ({curr_symbol}/мес)", value=int(st.session_state["reserve_cost_per_month"]), step=2000)
+    reserve_fleet_qty = 0
+    reserve_cost_per_month = 0.0
+    if scenario_widget(st.checkbox, "В компании содержится резервный автопарк", "use_reserve_fleet"):
+        reserve_fleet_qty = scenario_widget(st.number_input, "Количество ТС в резервном парке (шт)", "reserve_fleet_qty", 10, min_value=1, step=1)
+        reserve_cost_per_month = scenario_widget(st.number_input, f"Стоимость владения 1 резервным ТС ({curr_symbol}/мес)", "reserve_cost_per_month", step=2000.0)
         st.caption("Амортизация, налоги, страховка и плановое содержание стоящего в резерве автомобиля. Затраты отражаются в базовом TCO.")
-    else:
-        st.session_state["reserve_fleet_qty"] = 0
-        st.session_state["reserve_cost_per_month"] = 0
 
-# АНАЛИЗ АВАРИЙНОСТИ И ТОТАЛ
 with st.sidebar.expander("Анализ причин аварий и Тотал", expanded=True):
-    driver_fault_slider = st.slider("Доля ДТП по вине водителей компании (%)", min_value=10, max_value=100, value=int(st.session_state["driver_fault_pct"]), step=5, key="driver_fault_slider")
-    st.session_state["driver_fault_pct"] = driver_fault_slider
-    fault_ratio = driver_fault_slider / 100.0
+    driver_fault_slider = scenario_widget(st.slider, "Доля ДТП по вине водителей компании (%)", "driver_fault_pct", 70, min_value=0, max_value=100, step=5)
+    fault_ratio = driver_fault_slider / 100
     st.caption("Доля предотвратимых ДТП по вине водителей автопарка, на которые способны повлиять системы SKAI.")
-    
-    st.session_state["include_total_loss"] = st.checkbox("Учитывать актуарный риск тяжелых ДТП (Тотал)", value=st.session_state["include_total_loss"])
-    if st.session_state["include_total_loss"]:
-        st.session_state["total_loss_cost"] = st.number_input(f"Средний ущерб от ДТП с тоталом ({curr_symbol})", value=int(st.session_state["total_loss_cost"]), step=250000)
-        st.caption("Полное списание ТС, ущерб перевозимому грузу и материальные претензии третьих лиц.")
+    total_loss_cost = 0.0
+    total_loss_freq_years = scenario.get("total_loss_freq_years", 2.5)
+    if scenario_widget(st.checkbox, "Учитывать актуарный риск тяжелых ДТП (Тотал)", "include_total_loss"):
+        total_loss_cost = scenario_widget(st.number_input, f"Средний ущерб от ДТП с тоталом ({curr_symbol})", "total_loss_cost", step=250000.0)
+        total_loss_freq_years = scenario_widget(st.number_input, "Средний интервал между тяжелыми ДТП (лет)", "total_loss_freq_years", 2.5, min_value=0.1, step=0.5)
+        st.caption("Укажите только ущерб, который еще не учтен в блоке обычных ДТП.")
 
 with st.sidebar.expander("Страхование автопарка (КАСКО и ОСАГО)", expanded=False):
-    insurance_discount = st.slider("Прогноз скидки на КАСКО/ОСАГО при снижении ДТП (%)", 0, 40, 20, step=5) / 100
+    insurance_discount = scenario_widget(st.slider, "Прогноз скидки на КАСКО/ОСАГО (%)", "insurance_discount", 20, min_value=0, max_value=40, step=5) / 100
+    insurance_start_month = scenario_widget(st.number_input, "Первый месяц действия скидки", "insurance_start_month", 13, min_value=1, step=1)
+    st.caption("По умолчанию скидка начинается после 12 месяцев. Введите месяц пролонгации вашего полиса и согласованный размер скидки.")
 
-working_days_month = 21.7
-employee_daily_cost = st.session_state["emp_salary"] / working_days_month
-downtime_daily_loss = st.session_state["downtime_loss_per_day"]
+employee_daily_cost = emp_salary / 21.7
 
 def get_total_accident_cost(direct_cost):
     downtime_loss = downtime_days * (employee_daily_cost + downtime_daily_loss)
     management_loss = time_manager_accident * manager_hourly_rate
     return direct_cost + downtime_loss + management_loss
 
-fine_loss_per_car_month = (fines_per_car_year * (st.session_state["fine_avg_cost"] + (time_manager_fine * manager_hourly_rate))) / 12
-total_disp_fot_before = disp_qty * st.session_state["disp_salary"]
+fine_loss_per_car_month = (fines_per_car_year * (fine_avg_cost + (time_manager_fine * manager_hourly_rate))) / 12
+total_disp_fot_before = disp_qty * disp_salary
 
 # Базовые показатели по каждой группе ТС
 group_metrics = {}
@@ -603,266 +588,150 @@ for name, cp in custom_fleet_params.items():
     total_tco_accident_damage_before += g_tco_acc
 
 total_fines_loss_before = fine_loss_per_car_month * total_fleet_size
-total_reserve_cost_monthly_before = st.session_state["reserve_fleet_qty"] * st.session_state["reserve_cost_per_month"]
-total_loss_monthly_risk = (st.session_state["total_loss_cost"] / (st.session_state["total_loss_freq_years"] * 12)) if st.session_state["include_total_loss"] else 0.0
-
-all_fleet_preset_groups = list(presets.keys())
+total_reserve_cost_monthly_before = reserve_fleet_qty * reserve_cost_per_month
+total_loss_monthly_risk = total_loss_cost / (total_loss_freq_years * 12)
 
 # ==========================================
 # 5. САЙДБАР: НАСТРОЙКИ МОДУЛЕЙ И ВЫБОР ТИПОВ ТС
 # ==========================================
 st.sidebar.markdown("---")
 st.sidebar.subheader("Модули платформы SKAI")
-available_modules = ["Видеоаналитика", "Базовый Мониторинг", "Безопасное вождение", "Контроль топлива", "Сервис аналитики и реагирования"]
-selected_modules = [m for m in available_modules if st.sidebar.checkbox(m, value=(m in ["Видеоаналитика", "Базовый Мониторинг"]))]
+selected_modules = [m for m in available_modules if scenario_widget(st.sidebar.checkbox, m, f"module_{m}")]
 
 if not selected_modules:
     st.sidebar.warning("Выберите хотя бы один модуль.")
     st.stop()
 
 modules_raw = {}
-savings_by_cat = {"fuel": 0, "maint": 0, "acc_direct": 0, "acc_tco": 0, "fines": 0, "disp": 0, "insurance": 0, "reserve": 0, "total_loss": 0}
+savings_by_cat = dict.fromkeys(
+    ("fuel", "maint", "acc_direct", "acc_tco", "fines", "disp", "insurance", "total_loss"), 0.0
+)
 
-# --- БАЗОВЫЙ МОНИТОРИНГ ---
+
+def module_targets(module):
+    st.markdown("**Оснащаемые типы ТС:**")
+    prefix = MODULE_TARGET_PREFIXES[module]
+    groups = []
+    for name, qty in fleet_quantities.items():
+        clean_name = name.split(" (")[0]
+        selected = scenario_widget(st.checkbox, f"{clean_name} ({qty} ТС)", f"{prefix}_target_{name}", disabled=qty == 0)
+        if selected and qty > 0:
+            groups.append(name)
+    count = sum(fleet_quantities[name] for name in groups)
+    st.caption(f"Оснащается: **{count} из {total_fleet_size} ТС**")
+    return groups, count
+
+
 if "Базовый Мониторинг" in selected_modules:
     with st.sidebar.expander("Модуль: Базовый Мониторинг", expanded=False):
-        has_gps_status = st.radio("Оснащенность автопарка GPS:", ["GPS-оборудование отсутствует", "GPS уже установлен на ТС"], key="has_gps_status")
-        is_gps_installed = (has_gps_status == "GPS уже установлен на ТС")
-        
-        default_b_capex = int(2500 * (6.13 if is_kzt else 1.0)) if is_gps_installed else int(15000 * (6.13 if is_kzt else 1.0))
-        capex_label = f"Затраты на аудит/перевод 1 ТС ({curr_symbol})" if is_gps_installed else f"Затраты на трекер + монтаж 1 ТС ({curr_symbol})"
-
-        avg_fleet_fuel_eff = sum(cp["qty"] * cp["base_eff_fuel"] for cp in custom_fleet_params.values()) / total_fleet_size
-        default_b_fuel = round(avg_fleet_fuel_eff * (0.5 if is_gps_installed else 1.0), 1)
-        default_b_to = 3.0 if is_gps_installed else 5.0
-        default_b_fines = 20 if is_gps_installed else 40
-
-        b_capex_input = st.number_input(capex_label, min_value=0, value=default_b_capex, step=500, key=f"b_cap_{is_gps_installed}")
-        b_opex_input = st.number_input(f"АП на 1 ТС/мес ({curr_symbol})", value=int(st.session_state["b_op"]), step=50, key="b_op_input")
-        
-        eff_fuel = st.slider("Сокращение нецелевого пробега и расхода ГСМ (%)", 0.0, 20.0, float(default_b_fuel), step=0.5, key=f"eff_fuel_{is_gps_installed}") / 100
-        eff_to = st.slider("Сокращение износа и ТО от исключения перепробегов (%)", 0.0, 15.0, float(default_b_to), step=0.5, key=f"eff_to_{is_gps_installed}") / 100
-        eff_fines = st.slider("Сокращение штрафов (%)", 0, 100, int(default_b_fines), step=5, key=f"eff_fines_{is_gps_installed}") / 100
-
-        st.markdown("**Оснащаемые типы ТС:**")
-        b_target_groups = []
-        for g_name in all_fleet_preset_groups:
-            clean_g = g_name.split(" (")[0]
-            def_b = st.session_state.get(f"b_target_{g_name}", True)
-            if st.checkbox(f"{clean_g} ({fleet_quantities[g_name]} ТС)", value=def_b, key=f"b_target_{g_name}"):
-                b_target_groups.append(g_name)
-        
-        b_fleet_size = sum(custom_fleet_params[g]["qty"] for g in b_target_groups)
-        st.caption(f"Оснащается: **{b_fleet_size} из {total_fleet_size} ТС**")
-
-        b_fuel_base = sum(group_metrics[g]["fuel_before"] for g in b_target_groups)
-        b_maint_base = sum(group_metrics[g]["maint_before"] for g in b_target_groups)
-        b_fines_base = fine_loss_per_car_month * b_fleet_size
-
-        b_dir_savings = (b_fuel_base * eff_fuel) + (b_maint_base * eff_to)
-        b_tco_savings = b_fines_base * eff_fines
-        
+        gps_installed = scenario_widget(st.radio, "Оснащенность автопарка GPS:", "has_gps_status") == GPS_OPTIONS[1]
+        capex_label = "Затраты на аудит/перевод 1 ТС" if gps_installed else "Затраты на трекер + монтаж 1 ТС"
+        capex = scenario_widget(st.number_input, f"{capex_label} ({curr_symbol})", f"b_cap_{gps_installed}", step=500.0)
+        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "b_op", step=50.0)
+        avg_fuel_eff = sum(cp["qty"] * cp["base_eff_fuel"] for cp in custom_fleet_params.values()) / total_fleet_size
+        default_fuel = round(avg_fuel_eff * (0.5 if gps_installed else 1.0), 1)
+        fuel_eff = scenario_widget(st.slider, "Сокращение нецелевого пробега и расхода ГСМ (%)", f"eff_fuel_{gps_installed}", default_fuel, min_value=0.0, max_value=20.0, step=0.5) / 100
+        maint_eff = scenario_widget(st.slider, "Сокращение износа и ТО от исключения перепробегов (%)", f"eff_to_{gps_installed}", 3.0 if gps_installed else 5.0, min_value=0.0, max_value=15.0, step=0.5) / 100
+        fines_eff = scenario_widget(st.slider, "Сокращение штрафов (%)", f"eff_fines_{gps_installed}", 20 if gps_installed else 40, min_value=0, max_value=100, step=5) / 100
+        groups, count = module_targets("Базовый Мониторинг")
+        fines_saving = fine_loss_per_car_month * count * fines_eff
         modules_raw["Базовый Мониторинг"] = {
-            "capex": b_capex_input * b_fleet_size, 
-            "opex": b_opex_input * b_fleet_size, 
-            "direct_base": b_dir_savings, 
-            "tco_base": b_tco_savings,
-            "target_groups": b_target_groups
+            "capex": capex * count, "opex": opex * count, "tco": fines_saving,
+            "fuel_eff": fuel_eff, "maint_eff": maint_eff, "groups": groups,
         }
-        savings_by_cat["fuel"] += b_fuel_base * eff_fuel
-        savings_by_cat["maint"] += b_maint_base * eff_to
-        savings_by_cat["fines"] += b_fines_base * eff_fines
+        savings_by_cat["fines"] = fines_saving
 
-# --- СЕРВИС АНАЛИТИКИ И РЕАГИРОВАНИЯ ---
-if "Сервис аналитики и реагирования" in selected_modules:
-    with st.sidebar.expander("Сервис аналитики и реагирования", expanded=False):
-        st.session_state["s_cap"] = st.number_input(f"Единовременные затраты ({curr_symbol})", value=int(st.session_state["s_cap"]), step=10000)
-        st.session_state["s_op"] = st.number_input(f"АП на 1 ТС/мес ({curr_symbol})", value=int(st.session_state["s_op"]), step=100)
-        s_eff_disp = st.slider("Сокращение затрат на ФОТ диспетчеров (%)", 0, 100, 60, step=5) / 100
-        
-        modules_raw["Сервис аналитики и реагирования"] = {
-            "capex": st.session_state["s_cap"], 
-            "opex": st.session_state["s_op"] * total_fleet_size, 
-            "direct_base": 0, 
-            "tco_base": total_disp_fot_before * s_eff_disp,
-            "target_groups": all_fleet_preset_groups
-        }
-        savings_by_cat["disp"] += total_disp_fot_before * s_eff_disp
-
-# --- ВИДЕОАНАЛИТИКА ---
 if "Видеоаналитика" in selected_modules:
     with st.sidebar.expander("Модуль: Видеоаналитика", expanded=True):
-        st.session_state["v_cap"] = st.number_input(f"Оборудование на 1 ТС ({curr_symbol})", value=int(st.session_state["v_cap"]), step=5000)
-        st.session_state["v_op"] = st.number_input(f"АП на 1 ТС/мес ({curr_symbol})", value=int(st.session_state["v_op"]), step=100)
-        v_eff_acc = st.slider("Снижение аварийности со SKAI (%)", 0, 100, 80, step=5) / 100
-        
-        st.markdown("**Оснащаемые типы ТС:**")
-        va_target_groups = []
-        has_heavy = any("Легк" not in k for k in all_fleet_preset_groups)
-        for g_name in all_fleet_preset_groups:
-            clean_g = g_name.split(" (")[0]
-            default_va = ("Легк" not in g_name) if has_heavy else True
-            val_va = st.session_state.get(f"va_target_{g_name}", default_va)
-            if st.checkbox(f"{clean_g} ({fleet_quantities[g_name]} ТС)", value=val_va, key=f"va_target_{g_name}"):
-                va_target_groups.append(g_name)
-        
-        va_fleet_size = sum(custom_fleet_params[g]["qty"] for g in va_target_groups)
-        st.caption(f"Оснащается: **{va_fleet_size} из {total_fleet_size} ТС**")
-
+        capex = scenario_widget(st.number_input, f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", step=5000.0)
+        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "v_op", step=100.0)
+        acc_eff = scenario_widget(st.slider, "Снижение аварийности со SKAI (%)", "v_eff_acc", 80, min_value=0, max_value=100, step=5) / 100
+        groups, count = module_targets("Видеоаналитика")
         modules_raw["Видеоаналитика"] = {
-            "capex": st.session_state["v_cap"] * va_fleet_size, 
-            "opex": st.session_state["v_op"] * va_fleet_size, 
-            "direct_base": 0, 
-            "tco_base": 0,
-            "acc_eff": v_eff_acc,
-            "target_groups": va_target_groups,
-            "fleet_size": va_fleet_size
+            "capex": capex * count, "opex": opex * count, "acc_eff": acc_eff, "groups": groups,
         }
 
-# --- БЕЗОПАСНОЕ ВОЖДЕНИЕ ---
 if "Безопасное вождение" in selected_modules:
     with st.sidebar.expander("Модуль: Безопасное вождение", expanded=False):
-        st.session_state["sd_cap"] = st.number_input(f"Стоимость модуля на 1 ТС ({curr_symbol})", value=int(st.session_state["sd_cap"]), step=1000)
-        st.session_state["sd_op"] = st.number_input(f"АП на 1 ТС/мес ({curr_symbol})", value=int(st.session_state["sd_op"]), step=50)
-        
-        sd_eff_acc = st.slider("Снижение аварийности от скоринга (%)", 0, 100, 75, step=5) / 100
-        sd_eff_fuel = st.slider("Снижение расхода топлива от стиля езды (%)", 0.0, 25.0, 10.0, step=0.5) / 100
-        sd_eff_to = st.slider("Экономия на ТО от бережной езды (%)", 0, 40, 15, step=5) / 100
-        
-        st.markdown("**Оснащаемые типы ТС:**")
-        sd_target_groups = []
-        for g_name in all_fleet_preset_groups:
-            clean_g = g_name.split(" (")[0]
-            val_sd = st.session_state.get(f"sd_target_{g_name}", True)
-            if st.checkbox(f"{clean_g} ({fleet_quantities[g_name]} ТС)", value=val_sd, key=f"sd_target_{g_name}"):
-                sd_target_groups.append(g_name)
-        
-        sd_fleet_size = sum(custom_fleet_params[g]["qty"] for g in sd_target_groups)
-        st.caption(f"Охвачено: **{sd_fleet_size} из {total_fleet_size} ТС**")
-
-        sd_fuel_base = sum(group_metrics[g]["fuel_before"] for g in sd_target_groups)
-        sd_maint_base = sum(group_metrics[g]["maint_before"] for g in sd_target_groups)
-        
-        sd_fuel_saving = sd_fuel_base * sd_eff_fuel
-        sd_maint_saving = sd_maint_base * sd_eff_to
-        
+        capex = scenario_widget(st.number_input, f"Стоимость модуля на 1 ТС ({curr_symbol})", "sd_cap", step=1000.0)
+        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "sd_op", step=50.0)
+        acc_eff = scenario_widget(st.slider, "Снижение аварийности от скоринга (%)", "sd_eff_acc", 75, min_value=0, max_value=100, step=5) / 100
+        fuel_eff = scenario_widget(st.slider, "Снижение расхода топлива от стиля езды (%)", "sd_eff_fuel", 10.0, min_value=0.0, max_value=25.0, step=0.5) / 100
+        maint_eff = scenario_widget(st.slider, "Экономия на ТО от бережной езды (%)", "sd_eff_to", 15, min_value=0, max_value=40, step=5) / 100
+        groups, count = module_targets("Безопасное вождение")
         modules_raw["Безопасное вождение"] = {
-            "capex": st.session_state["sd_cap"] * sd_fleet_size, 
-            "opex": st.session_state["sd_op"] * sd_fleet_size, 
-            "direct_base": sd_fuel_saving + sd_maint_saving, 
-            "tco_base": 0,
-            "acc_eff": sd_eff_acc,
-            "target_groups": sd_target_groups,
-            "fleet_size": sd_fleet_size
+            "capex": capex * count, "opex": opex * count, "acc_eff": acc_eff,
+            "fuel_eff": fuel_eff, "maint_eff": maint_eff, "groups": groups,
         }
-        savings_by_cat["fuel"] += sd_fuel_saving
-        savings_by_cat["maint"] += sd_maint_saving
 
-# --- КОНТРОЛЬ ТОПЛИВА (ЛИМИТ 25% УБРАН) ---
 if "Контроль топлива" in selected_modules:
     with st.sidebar.expander("Модуль: Контроль топлива", expanded=False):
-        st.session_state["f_cap"] = st.number_input(f"Стоимость ДУТ на 1 ТС ({curr_symbol})", value=int(st.session_state["f_cap"]), step=2000)
-        st.session_state["f_op"] = st.number_input(f"АП на 1 ТС/мес ({curr_symbol})", value=int(st.session_state["f_op"]), step=50)
-        
-        f_eff = st.slider("Прямая экономия ГСМ (сливы/карты) (%)", min_value=0.0, max_value=100.0, value=10.0, step=0.5) / 100
-        
-        st.markdown("**Оснащаемые типы ТС:**")
-        f_target_groups = []
-        has_heavy = any("Легк" not in k for k in all_fleet_preset_groups)
-        for g_name in all_fleet_preset_groups:
-            clean_g = g_name.split(" (")[0]
-            default_f = ("Легк" not in g_name) if has_heavy else False
-            val_f = st.session_state.get(f"f_target_{g_name}", default_f)
-            if st.checkbox(f"{clean_g} ({fleet_quantities[g_name]} ТС)", value=val_f, key=f"f_target_{g_name}"):
-                f_target_groups.append(g_name)
-        
-        f_fleet_size = sum(custom_fleet_params[g]["qty"] for g in f_target_groups)
-        st.caption(f"Оснащается: **{f_fleet_size} из {total_fleet_size} ТС**")
-
-        f_fuel_base = sum(group_metrics[g]["fuel_before"] for g in f_target_groups)
-        dut_saving = f_fuel_base * f_eff
-        
+        capex = scenario_widget(st.number_input, f"Стоимость ДУТ на 1 ТС ({curr_symbol})", "f_cap", step=2000.0)
+        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "f_op", step=50.0)
+        fuel_eff = scenario_widget(st.slider, "Прямая экономия ГСМ (сливы/карты) (%)", "f_eff", 10.0, min_value=0.0, max_value=100.0, step=0.5) / 100
+        groups, count = module_targets("Контроль топлива")
         modules_raw["Контроль топлива"] = {
-            "capex": st.session_state["f_cap"] * f_fleet_size, 
-            "opex": st.session_state["f_op"] * f_fleet_size, 
-            "direct_base": dut_saving, 
-            "tco_base": 0,
-            "target_groups": f_target_groups
+            "capex": capex * count, "opex": opex * count, "fuel_eff": fuel_eff, "groups": groups,
         }
-        savings_by_cat["fuel"] += dut_saving
 
-# ==========================================
-# ПОГРУППОВОЙ СИНЕРГЕТИЧЕСКИЙ РАСЧЕТ БЕЗОПАСНОСТИ
-# ==========================================
-va_target_groups = modules_raw.get("Видеоаналитика", {}).get("target_groups", [])
-sd_target_groups = modules_raw.get("Безопасное вождение", {}).get("target_groups", [])
+if "Сервис аналитики и реагирования" in selected_modules:
+    with st.sidebar.expander("Сервис аналитики и реагирования", expanded=False):
+        capex = scenario_widget(st.number_input, f"Единовременные затраты ({curr_symbol})", "s_cap", step=10000.0)
+        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "s_op", step=100.0)
+        eff_disp = scenario_widget(st.slider, "Сокращение затрат на ФОТ диспетчеров (%)", "s_eff_disp", 60, min_value=0, max_value=100, step=5) / 100
+        disp_saving = total_disp_fot_before * eff_disp
+        modules_raw["Сервис аналитики и реагирования"] = {
+            "capex": capex, "opex": opex * total_fleet_size, "tco": disp_saving, "groups": list(group_metrics),
+        }
+        savings_by_cat["disp"] = disp_saving
 
-v_eff_val = modules_raw.get("Видеоаналитика", {}).get("acc_eff", 0.0)
-sd_eff_val = modules_raw.get("Безопасное вождение", {}).get("acc_eff", 0.0)
+modules_payload = {
+    name: {"capex": raw["capex"], "opex": raw["opex"], "direct": 0.0,
+           "tco": raw.get("tco", 0.0), "insurance": 0.0}
+    for name, raw in modules_raw.items()
+}
 
-total_direct_acc_saving = 0.0
-total_tco_acc_saving = 0.0
-group_acc_reductions = {}
+# Каждый следующий модуль применяет процент к остатку расходов той же группы.
+for group, metrics in group_metrics.items():
+    for category in ("fuel", "maint"):
+        remaining = metrics[f"{category}_before"]
+        for name, raw in modules_raw.items():
+            if group in raw["groups"]:
+                saving = remaining * raw.get(f"{category}_eff", 0.0)
+                remaining -= saving
+                modules_payload[name]["direct"] += saving
+                savings_by_cat[category] += saving
 
-for g_name, g_data in group_metrics.items():
-    eff_va_g = v_eff_val if (g_name in va_target_groups) else 0.0
-    eff_sd_g = sd_eff_val if (g_name in sd_target_groups) else 0.0
-    comb_eff_g = 1.0 - (1.0 - eff_va_g) * (1.0 - eff_sd_g)
-    real_eff_g = comb_eff_g * fault_ratio
-    group_acc_reductions[g_name] = real_eff_g
-    
-    g_dir_acc_saving = (g_data["direct_acc_before"] / 12) * real_eff_g
-    g_tco_acc_saving = ((g_data["tco_acc_before"] - g_data["direct_acc_before"]) / 12) * real_eff_g
-    
-    total_direct_acc_saving += g_dir_acc_saving
-    total_tco_acc_saving += g_tco_acc_saving
+video_name = "Видеоаналитика"
+scoring_name = "Безопасное вождение"
+video = modules_raw.get(video_name, {})
+scoring = modules_raw.get(scoring_name, {})
+video_groups = video.get("groups", [])
+scoring_groups = scoring.get("groups", [])
 
-savings_by_cat["acc_direct"] = total_direct_acc_saving
-savings_by_cat["acc_tco"] = total_tco_acc_saving
+for group, metrics in group_metrics.items():
+    video_eff = video.get("acc_eff", 0.0) if group in video_groups else 0.0
+    scoring_eff = scoring.get("acc_eff", 0.0) if group in scoring_groups else 0.0
+    # Пересекающуюся часть предотвращенных ДТП делим поровну.
+    overlap = video_eff * scoring_eff
+    for name, efficiency in ((video_name, video_eff), (scoring_name, scoring_eff)):
+        if efficiency > 0:
+            factor = (efficiency - overlap / 2) * fault_ratio / 12
+            direct_saving = metrics["direct_acc_before"] * factor
+            indirect_saving = (metrics["tco_acc_before"] - metrics["direct_acc_before"]) * factor
+            modules_payload[name]["direct"] += direct_saving
+            modules_payload[name]["tco"] += indirect_saving
+            savings_by_cat["acc_direct"] += direct_saving
+            savings_by_cat["acc_tco"] += indirect_saving
 
-# Скидка по страхованию на оснащенные видеокамерами ТС
-has_va = ("Видеоаналитика" in selected_modules and len(va_target_groups) > 0)
-va_ins_base = sum(group_metrics[g]["ins_before"] for g in va_target_groups)
-total_ins_saving = (va_ins_base * insurance_discount) if has_va else 0.0
-savings_by_cat["insurance"] = total_ins_saving
-
-# Защита от риска Тотал при оснащении тяжелой техники / парка
-has_heavy_va = any(g in va_target_groups for g in ["Магистральный тягач (Фура)", "Самосвал / Тяжелая спецтехника"])
-total_loss_saving = total_loss_monthly_risk * (v_eff_val * fault_ratio) if (has_va and (has_heavy_va or len(va_target_groups) == len(all_fleet_preset_groups))) else 0.0
-savings_by_cat["total_loss"] = total_loss_saving
-
-# Экономия по резервному автопарку исключена из расчета (Вариант Г)
-reserve_saving = 0.0
-savings_by_cat["reserve"] = reserve_saving
-
-# Распределение эффектов по продуктам
-modules_payload = {}
-va_weight = v_eff_val if len(va_target_groups) > 0 else 0.0
-sd_weight = sd_eff_val if len(sd_target_groups) > 0 else 0.0
-sum_weights = va_weight + sd_weight
-
-for m_name, m_data in modules_raw.items():
-    m_dir_acc, m_tco_acc, m_res, m_tl, m_ins = 0.0, 0.0, 0.0, 0.0, 0.0
-    
-    if m_name == "Видеоаналитика" and sum_weights > 0:
-        w_ratio = va_weight / sum_weights
-        m_dir_acc = total_direct_acc_saving * w_ratio
-        m_tco_acc = total_tco_acc_saving * w_ratio
-        m_res = 0.0
-        m_tl = total_loss_saving
-        m_ins = total_ins_saving
-    elif m_name == "Безопасное вождение" and sum_weights > 0:
-        w_ratio = sd_weight / sum_weights
-        m_dir_acc = total_direct_acc_saving * w_ratio
-        m_tco_acc = total_tco_acc_saving * w_ratio
-        m_res = 0.0
-        
-    modules_payload[m_name] = {
-        "capex": m_data["capex"],
-        "opex": m_data["opex"],
-        "direct": m_data["direct_base"] + m_dir_acc + m_ins + m_tl,
-        "tco": m_data["tco_base"] + m_tco_acc + m_res
-    }
+if video_groups:
+    covered_mileage = sum(custom_fleet_params[g]["mileage"] * fleet_quantities[g] for g in video_groups)
+    total_loss_saving = total_loss_monthly_risk * covered_mileage / total_mileage_year * video["acc_eff"] * fault_ratio
+    insurance_saving = sum(group_metrics[g]["ins_before"] for g in video_groups) * insurance_discount
+    modules_payload[video_name]["direct"] += total_loss_saving
+    modules_payload[video_name]["insurance"] = insurance_saving
+    savings_by_cat["total_loss"] = total_loss_saving
+    savings_by_cat["insurance"] = insurance_saving
 
 # ==========================================
 # 6. РЕНДЕРИНГ ИНТЕРФЕЙСА И РАСЧЕТ МЕТРИК
@@ -941,7 +810,7 @@ st.markdown(
                     {make_anchor_badge("just-reserve", "Смотреть обоснование")}
                 </div>
                 <div style="font-size: 20px; font-weight: 700; color: #BE123C; margin: 2px 0;">~{fmt(annual_reserve_waste)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #475569;">Расходы на {st.session_state['reserve_fleet_qty']} подменных ТС резервного парка</div>
+                <div style="font-size: 11px; color: #475569;">Расходы на {reserve_fleet_qty} подменных ТС резервного парка</div>
             </div>
             <div style="flex: 1 1 210px; background-color: #FEF3C7; border-radius: 6px; padding: 10px 14px;">
                 <div style="display: flex; align-items: center; justify-content: space-between;">
@@ -957,7 +826,7 @@ st.markdown(
                     {make_anchor_badge("just-totalloss", "Смотреть обоснование")}
                 </div>
                 <div style="font-size: 20px; font-weight: 700; color: #475569; margin: 2px 0;">~{fmt(total_loss_monthly_risk * 12)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #475569;">Вероятность 1 тяжелого ДТП раз в {st.session_state['total_loss_freq_years']} г.</div>
+                <div style="font-size: 11px; color: #475569;">Вероятность 1 тяжелого ДТП раз в {total_loss_freq_years} г.</div>
             </div>
         </div>
     </div>
@@ -966,16 +835,45 @@ st.markdown(
 )
 st.markdown("---")
 
-calc_mode = st.radio("Аналитическая модель расчета:", ["Прямой экономический эффект (Классический)", "Полный TCO расчет (С учетом скрытых потерь, резерва и ФОТ)"], horizontal=True)
-is_tco = "Полный TCO" in calc_mode
+calc_mode = scenario_widget(st.radio, "Аналитическая модель расчета:", "calc_mode", horizontal=True)
+is_tco = calc_mode == TCO_MODE
 mode_title = "полного TCO расчета" if is_tco else "прямого эффекта"
 
 total_capex = sum(m["capex"] for m in modules_payload.values())
 total_opex_monthly = sum(m["opex"] for m in modules_payload.values())
 
-total_monthly_saving = sum(m["direct"] + (m["tco"] if is_tco else 0) for m in modules_payload.values())
-net_monthly_benefit = total_monthly_saving - total_opex_monthly
-payback_period = total_capex / net_monthly_benefit if net_monthly_benefit > 0 else float('inf')
+for metrics in modules_payload.values():
+    metrics["monthly_saving"] = metrics["direct"] + (metrics["tco"] if is_tco else 0)
+
+total_monthly_saving = sum(m["monthly_saving"] for m in modules_payload.values())
+total_insurance_saving = sum(m["insurance"] for m in modules_payload.values())
+months_before_discount = insurance_start_month - 1
+net_before_discount = total_monthly_saving - total_opex_monthly
+net_monthly_benefit = net_before_discount + total_insurance_saving
+
+
+def accumulated_savings(month, regular_saving, insurance_saving):
+    return regular_saving * month + insurance_saving * max(0, month - months_before_discount)
+
+
+if net_before_discount > 0 and (total_insurance_saving == 0 or total_capex <= net_before_discount * months_before_discount):
+    payback_period = total_capex / net_before_discount
+elif net_monthly_benefit > 0:
+    outstanding = total_capex - net_before_discount * months_before_discount
+    payback_period = months_before_discount + outstanding / net_monthly_benefit
+else:
+    payback_period = math.inf
+
+horizon = 36
+project_cost = total_capex + total_opex_monthly * horizon
+project_net = accumulated_savings(horizon, total_monthly_saving, total_insurance_saving) - project_cost
+roi = project_net / project_cost * 100 if project_cost > 0 else None
+roi_label = f"{roi:.1f}%" if roi is not None else "Н/Д"
+monthly_saving_label = (
+    f"Чистая экономия с {insurance_start_month}-го месяца"
+    if total_insurance_saving > 0 and months_before_discount > 0
+    else "Чистая экономия в месяц"
+)
 
 st.subheader("Экономические показатели проекта")
 m_html = f"""
@@ -989,17 +887,23 @@ m_html = f"""
     </div>
     <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">Чистая экономия в месяц</div>
+            <div style="font-size: 13px; font-weight: 500; color: #475569;">{monthly_saving_label}</div>
             {make_anchor_badge("meth-net-benefit", "Методология расчета чистой экономии")}
         </div>
         <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{fmt(net_monthly_benefit)} {curr_symbol}</div>
+        {f'<div style="font-size: 12px; color: #475569;">До скидки: {fmt(net_before_discount)} {curr_symbol}/мес</div>' if monthly_saving_label != "Чистая экономия в месяц" else ""}
     </div>
     <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
             <div style="font-size: 13px; font-weight: 500; color: #475569;">Срок окупаемости инвестиций</div>
             {make_anchor_badge("meth-payback", "Формула окупаемости проекта")}
         </div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{f"{payback_period:.1f} мес." if payback_period != float('inf') else "Проект не окупается"}</div>
+        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{f"{payback_period:.1f} мес." if math.isfinite(payback_period) else "Проект не окупается"}</div>
+    </div>
+    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
+        <div style="font-size: 13px; font-weight: 500; color: #475569; margin-bottom: 4px;">ROI за {horizon} месяцев</div>
+        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{roi_label}</div>
+        <div style="font-size: 12px; color: #475569;">Накопленный эффект: {fmt(project_net)} {curr_symbol}</div>
     </div>
 </div>
 """
@@ -1058,7 +962,7 @@ tco_table_data = [
     ["Затраты на ГСМ (Топливо)", fmt(total_fuel_before), fmt(savings_by_cat["fuel"]), "Прямой эффект", "meth-fuel"],
     ["Затраты на ТО и расходники", fmt(total_maint_before), fmt(savings_by_cat["maint"]), "Прямой эффект", "meth-maint"],
     ["Прямой ущерб от аварий / франшизы", fmt(total_direct_accident_damage_before / 12), fmt(savings_by_cat["acc_direct"]), "Прямой эффект", "meth-acc-direct"],
-    ["Затраты на страхование (КАСКО и ОСАГО)", fmt(total_insurance_before), fmt(savings_by_cat["insurance"]), "Прямой эффект", "meth-insurance"],
+    [f"Затраты на страхование (КАСКО и ОСАГО), скидка с {insurance_start_month}-го мес.", fmt(total_insurance_before), fmt(savings_by_cat["insurance"]), "Прямой эффект", "meth-insurance"],
     ["Защита от риска Тотал (тяжелых ДТП)", fmt(total_loss_monthly_risk), fmt(savings_by_cat["total_loss"]), "Прямой эффект", "meth-totalloss"],
     ["Содержание резервного автопарка", fmt(total_reserve_cost_monthly_before), fmt(0), "Косвенный (TCO)", "meth-reserve"],
     ["Потери от простоя персонала при ДТП", fmt((total_tco_accident_damage_before - total_direct_accident_damage_before) / 12), fmt(savings_by_cat["acc_tco"] if is_tco else 0), "Косвенный (TCO)", "meth-downtime"],
@@ -1097,26 +1001,23 @@ st.markdown("---")
 # ==========================================
 st.subheader(f"Динамика окупаемости и чистый эффект по продуктам ({mode_title})")
 
-months = np.arange(0, 37)
+months = range(horizon + 1)
 chart_rows = []
 total_savings_by_module = {}
 
 for m in months:
     for module_name, metrics in modules_payload.items():
-        if m == 0:
-            accumulated_net_effect = -metrics["capex"]
-        else:
-            m_saving = metrics["direct"] + (metrics["tco"] if is_tco else 0)
-            accumulated_net_effect = (m_saving - metrics["opex"]) * m - metrics["capex"]
-        
+        gross = accumulated_savings(m, metrics["monthly_saving"], metrics["insurance"])
+        accumulated_net_effect = gross - metrics["capex"] - metrics["opex"] * m
+
         chart_rows.append({
             "Месяц": m,
             "Продукт": module_name,
             "Чистый финансовый эффект": accumulated_net_effect
         })
         
-        if m == 36:
-            total_savings_by_module[module_name] = max(0.0, accumulated_net_effect)
+        if m == horizon:
+            total_savings_by_module[module_name] = accumulated_net_effect
 
 df_chart = pd.DataFrame(chart_rows)
 
@@ -1136,22 +1037,19 @@ with chart_col1:
         yaxis_title=f"Чистый финансовый эффект ({curr_symbol})", 
         hovermode="x unified"
     )
-    st.plotly_chart(fig_line, use_container_width=True)
+    st.plotly_chart(fig_line, width="stretch")
     
 with chart_col2:
-    if sum(total_savings_by_module.values()) > 0:
-        df_pie = pd.DataFrame([{"Продукт": k, "Чистая ценность (36 мес)": v} for k, v in total_savings_by_module.items()])
-        fig_pie = px.pie(
-            df_pie, 
-            values="Чистая ценность (36 мес)", 
-            names="Продукт", 
-            hole=0.4, 
-            color_discrete_sequence=px.colors.qualitative.Safe
-        )
-        fig_pie.update_layout(margin=dict(l=10, r=10, t=10, b=10))
-        st.plotly_chart(fig_pie, use_container_width=True)
-    else:
-        st.info("К 36-му месяцу выбранные модули еще не вышли в чистую прибыль.")
+    effect_column = f"Чистый эффект за {horizon} мес. ({curr_symbol})"
+    effects = pd.DataFrame(total_savings_by_module.items(), columns=["Продукт", effect_column])
+    effects["Результат"] = np.where(effects[effect_column] < 0, "Убыток", "Чистый эффект")
+    fig_effects = px.bar(
+        effects, x=effect_column, y="Продукт", color="Результат",
+        color_discrete_map={"Убыток": "#B91C1C", "Чистый эффект": "#2563EB"},
+    )
+    fig_effects.update_layout(margin=dict(l=10, r=10, t=10, b=10), showlegend=False, yaxis_title=None)
+    fig_effects.add_vline(x=0, line_color="#64748B")
+    st.plotly_chart(fig_effects, width="stretch")
 
 # ==========================================
 # 7. ПОДРОБНЫЙ ГРАФИК ОКУПАЕМОСТИ ПО МЕСЯЦАМ
@@ -1166,7 +1064,7 @@ col_effect = f"Эффект ({curr_symbol})"
 payback_rows = []
 for m in months:
     cum_costs = total_capex + (total_opex_monthly * m)
-    cum_savings = total_monthly_saving * m
+    cum_savings = accumulated_savings(m, total_monthly_saving, total_insurance_saving)
     net_effect = cum_savings - cum_costs
     
     payback_rows.append({
@@ -1266,7 +1164,10 @@ with st.expander("Методология и математический апп�
     * **Базовый Мониторинг:** Направлен исключительно на ликвидацию прямых эксплуатационных потерь (устранение нецелевого пробега, контроль регламента ТО и скоростных лимитов для снижения штрафов). Не заявляет эффект предотвращения аварий.
     * <span id="meth-safety-synergy"></span>**Видеоаналитика и Безопасное вождение:** Совокупная эффективность предотвращения аварий по каждой группе ТС рассчитывается по формуле независимых совместных вероятностей с учетом контролируемой доли вины водителя компании:
     $$E_{факт, g} = \left[ 1 - (1 - E_{видео, g}) \times (1 - E_{скоринг, g}) \right] \times Доля_{вины}$$
-    * **Страховой дисконт:** Скидка при ежегодной пролонгации парковых договоров КАСКО/ОСАГО применяется к полисам автомобилей тех категорий, которые оснащены Видеоаналитикой SKAI.
+    * **Распределение эффекта безопасности:** Для каждой группы учитывается вклад каждого действующего модуля. Пересекающаяся часть предотвращенных ДТП делится между ними поровну.
+    * **ГСМ и ТО:** При совместном оснащении процент каждого модуля применяется к расходам группы, оставшимся после предыдущего. Порядок распределения: базовый мониторинг, безопасное вождение, контроль топлива.
+    * **Тяжелые ДТП:** Экономия на отдельном риске «Тотал» масштабируется по доле годового пробега ТС с видеоаналитикой.
+    * **Страховой дисконт:** Прогнозная скидка применяется к полисам ТС с видеоаналитикой с указанного месяца пролонгации. Годовая скидка распределяется по месяцам действия полиса.
     * **Резервный автопарк:** Расходы на содержание подменных машин фиксируются как базовая составляющая совокупной стоимости владения (TCO).
 
     ### <span id="meth-risk-100km"></span>3. Расчет удельной стоимости риска ДТП на 100 км пути
@@ -1286,7 +1187,10 @@ with st.expander("Методология и математический апп�
         $$Экономия_{чистая} = Экономия_{валовая} - Опер.расходы_{мес}$$
 
     * <span id="meth-payback"></span>**Срок окупаемости проекта (Payback Period):**  
-        $$Срок_{окупаемости} = \frac{\text{Капитальные вложения (Стартовые инвестиции)}}{\text{Чистая экономия в месяц}}$$
+        Срок определяется по моменту, когда накопленная чистая экономия покрывает стартовые инвестиции. Если страховая скидка начинается позднее, до пролонгации учитывается только экономия без скидки.
+
+    * **ROI за 36 месяцев:**
+        $$ROI = \frac{\text{Накопленная валовая экономия} - \text{CAPEX} - \text{Накопленный OPEX}}{\text{CAPEX} + \text{Накопленный OPEX}} \times 100\%$$
     """, unsafe_allow_html=True)
 
 # ==========================================
@@ -1327,10 +1231,10 @@ with st.expander("Обоснование показателей эффектив
     ### Видеоаналитика
     * <span id="just-accidents"></span>**Снижение аварийности со SKAI (%):**
         * **Источник:** Аналитическая база данных SKAI (выборка 1 000 ТС, 120 млн км пробега). Предотвращение засыпаний, отвлечений на смартфон и опасных сближений снижает контролируемую аварийность на 80%.
-        * **Влияние на расчет:** Сокращает прямые затраты на ремонт/франшизы, исключает потери от простоев техники и персонала, а также дает право на скидку по автострахованию.
+        * **Влияние на расчет:** Сокращает прямые затраты на ремонт и франшизы, а также ожидаемые потери от простоев техники и персонала. Прогноз по страховой скидке задается отдельно.
 
     * <span id="just-insurance"></span>**Скидка на КАСКО и ОСАГО (%):**
-        * **Источник:** Требования андеррайтинга страховых компаний. Наличие видеофиксации дорожной обстановки и действий водителя снижает показатель Loss Ratio парка и дает гарантированный дисконт 15–25% при ежегодной пролонгации полисов оснащенных ТС.
+        * **Источник:** Требования андеррайтинга страховых компаний. Наличие видеофиксации дорожной обстановки и действий водителя снижает показатель Loss Ratio парка и может повлиять на условия пролонгации полисов оснащенных ТС. Размер и дату начала скидки подтверждает страховщик.
 
     * <span id="just-totalloss"></span>**Защита от риска Тотал (катастрофических ДТП):**
         * **Источник:** Страховая статистика коммерческих перевозок. Для крупного парка (>100 ТС) с высокими пробегами вероятность тяжелого ДТП с полным списанием ТС, повреждением груза или третьих лиц составляет 1 случай в 2–3 года со средним совокупным убытком от 2,5 млн руб.
