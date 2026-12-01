@@ -717,7 +717,11 @@ numeric_settings = {
     "pilot_video_accidents": (int, 0, None), "pilot_control_accidents": (int, 0, None),
     "pilot_confirmed_alerts": (int, 0, None), "pilot_false_alerts": (int, 0, None),
 }
-boolean_defaults = {"use_reserve_fleet": True, "include_total_loss": True}
+boolean_defaults = {
+    "use_reserve_fleet": True,
+    "include_total_loss": True,
+    "video_include_hidden_losses": False,
+}
 for module in available_modules:
     boolean_defaults[f"module_{module}"] = module in ("Видеоаналитика", "Базовый Мониторинг")
 for gps in (False, True):
@@ -808,7 +812,7 @@ def scenario_widget(render, label, setting, default=None, **options):
         default = money_defaults[setting]
         options.setdefault("min_value", 0.0)
         options.setdefault("format", "%.2f")
-    elif setting in boolean_defaults:
+    elif setting in boolean_defaults and default is None:
         default = boolean_defaults[setting]
     elif setting in choice_settings:
         options["options"] = choice_settings[setting]
@@ -1493,6 +1497,10 @@ with comparison_tab:
         sensitivity_col.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5,
         help="П. п. — процентные пункты. При базовой эффективности 70% и отклонении 20 п. п. сценарии составят 50%, 70% и 90%. Диапазон ограничен 0–100%.",
     ) / 100
+    include_hidden_losses = scenario_widget(
+        st.checkbox, "Учитывать скрытые потери от ДТП", "video_include_hidden_losses", is_tco,
+        help="Добавляет экономию на простое ТС, ФОТ водителей за дни простоя и разборе ДТП. Используются значения из раздела «Затраты и модель». Опция влияет на сравнение сценариев видеоаналитики.",
+    )
 
     video_cost = video_capex + video_opex * video_horizon
     direct_at_full_efficiency = 0.0
@@ -1506,28 +1514,33 @@ with comparison_tab:
         indirect_at_full_efficiency += (metrics["tco_acc_before"] - metrics["direct_acc_before"]) * residual
         accidents_at_full_efficiency += custom_fleet_params[group]["accidents_year"] * residual
 
-    monthly_at_full_efficiency = direct_at_full_efficiency / 12 + video_total_loss_at_full_efficiency
-    if is_tco:
-        monthly_at_full_efficiency += indirect_at_full_efficiency / 12
-
+    regular_monthly_saving = direct_at_full_efficiency / 12 + video_total_loss_at_full_efficiency
+    hidden_monthly_saving = indirect_at_full_efficiency / 12
+    monthly_at_full_efficiency = regular_monthly_saving + (hidden_monthly_saving if include_hidden_losses else 0)
     base_eff = video_settings["acc_eff"]
-    base_video_net = accumulated_savings(
-        video_horizon, monthly_at_full_efficiency * base_eff, insurance_saving
-    ) - video_cost
     baseline_net = (
         accumulated_savings(video_horizon, total_monthly_saving, total_insurance_saving)
         - total_capex - total_opex_monthly * video_horizon
     )
     if video_name in selected_modules:
-        baseline_net -= base_video_net
+        # Убираем вклад видеоаналитики в модели проекта, чтобы опция не меняла базу сравнения.
+        project_video_monthly = regular_monthly_saving + (hidden_monthly_saving if is_tco else 0)
+        baseline_net -= accumulated_savings(
+            video_horizon, project_video_monthly * base_eff, insurance_saving
+        ) - video_cost
 
     if not video_groups:
         st.info("Выберите хотя бы одну группу с ненулевым количеством ТС.")
     else:
         st.caption(
-            f"Остальные модули и состав парка одинаковы. В расчёте используется режим «{mode_title}». "
+            f"Остальные модули и состав парка одинаковы. Для остальных модулей используется режим «{mode_title}». "
             "Если выбран скоринг, видеоаналитика влияет только на остаточный риск после скоринга."
         )
+        if include_hidden_losses:
+            st.caption(
+                f"В базовом сценарии экономия на скрытых потерях от ДТП составляет "
+                f"{fmt(hidden_monthly_saving * base_eff)} {curr_symbol}/мес."
+            )
         cases = (
             ("Консервативный", max(0.0, base_eff - sensitivity)),
             ("Базовый", base_eff),
@@ -1604,9 +1617,23 @@ with comparison_tab:
         | Базовый | 80% | 12,7 мес. | 8,85 млн ₽ |
         | Оптимистичный | 100% | 9,7 мес. | 12,98 млн ₽ |
 
-        Порог окупаемости за 36 месяцев — около 1,8 предотвращённого ДТП в год
-        при среднем прямом ущербе около 1,45 млн ₽ за ДТП. Сравните этот порог
-        с базовым прогнозом в 3,8 ДТП в год.
+        #### Что меняется при учёте скрытых потерь
+
+        Включите «Учитывать скрытые потери от ДТП» и проверьте параметры
+        в разделе «Затраты и модель». На одно ДТП приходится стоимость простоя ТС,
+        ФОТ водителя за дни простоя и время бэк-офиса на разбор происшествия.
+
+        Допустим, эти затраты составляют 120 000 ₽ на ДТП. При том же прогнозе
+        в 6,8 × 56% = 3,808 предотвращённого ДТП в год добавится
+        3,808 × 120 000 ₽ ÷ 12 = 38 080 ₽ экономии в месяц.
+        Чистая экономия после абонплаты вырастет с 379 200 ₽ до 417 280 ₽/мес.,
+        окупаемость сократится с 12,7 до 11,5 месяца,
+        а чистый вклад за 36 месяцев вырастет до 10 222 080 ₽.
+
+        Вклад видеоаналитики в таблице меняется, а строка «Без видеоаналитики»
+        остаётся той же. Вкладка «Порог окупаемости» использует только прямой ущерб.
+        В этом примере порог — около 1,8 предотвращённого ДТП в год
+        при среднем прямом ущербе около 1,45 млн ₽ за ДТП. Базовый прогноз — 3,8 ДТП в год.
         """)
 
 with threshold_tab:
