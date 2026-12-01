@@ -309,6 +309,7 @@ money_defaults = {
     "total_loss_cost": 2500000, "b_cap_False": 15000, "b_cap_True": 2500,
     "b_op": 400, "s_cap": 40000, "s_op": 900, "v_cap": 120000, "v_op": 2000,
     "sd_cap": 10000, "sd_op": 500, "f_cap": 25000, "f_op": 600,
+    "pilot_video_damage": 0, "pilot_control_damage": 0,
 }
 numeric_settings = {
     "reserve_fleet_qty": (int, 1, None), "total_loss_freq_years": (float, 0.1, None),
@@ -318,6 +319,10 @@ numeric_settings = {
     "s_eff_disp": (int, 0, 100), "v_eff_acc": (int, 0, 100),
     "sd_eff_acc": (int, 0, 100), "sd_eff_fuel": (float, 0, 25),
     "sd_eff_to": (int, 0, 40), "f_eff": (float, 0, 100),
+    "video_horizon": (int, 1, 120), "video_sensitivity_pp": (int, 0, 100),
+    "pilot_video_km": (int, 0, None), "pilot_control_km": (int, 0, None),
+    "pilot_video_accidents": (int, 0, None), "pilot_control_accidents": (int, 0, None),
+    "pilot_confirmed_alerts": (int, 0, None), "pilot_false_alerts": (int, 0, None),
 }
 boolean_defaults = {"use_reserve_fleet": True, "include_total_loss": True}
 for module in available_modules:
@@ -599,8 +604,7 @@ st.sidebar.subheader("Модули платформы SKAI")
 selected_modules = [m for m in available_modules if scenario_widget(st.sidebar.checkbox, m, f"module_{m}")]
 
 if not selected_modules:
-    st.sidebar.warning("Выберите хотя бы один модуль.")
-    st.stop()
+    st.sidebar.info("Модули не выбраны. Можно сравнить сценарий парка с видеоаналитикой и без неё.")
 
 modules_raw = {}
 savings_by_cat = dict.fromkeys(
@@ -641,15 +645,17 @@ if "Базовый Мониторинг" in selected_modules:
         }
         savings_by_cat["fines"] = fines_saving
 
-if "Видеоаналитика" in selected_modules:
-    with st.sidebar.expander("Модуль: Видеоаналитика", expanded=True):
-        capex = scenario_widget(st.number_input, f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", step=5000.0)
-        opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "v_op", step=100.0)
-        acc_eff = scenario_widget(st.slider, "Снижение аварийности со SKAI (%)", "v_eff_acc", 80, min_value=0, max_value=100, step=5) / 100
-        groups, count = module_targets("Видеоаналитика")
-        modules_raw["Видеоаналитика"] = {
-            "capex": capex * count, "opex": opex * count, "acc_eff": acc_eff, "groups": groups,
-        }
+video_name = "Видеоаналитика"
+with st.sidebar.expander("Модуль: Видеоаналитика", expanded=video_name in selected_modules):
+    if video_name not in selected_modules:
+        st.caption("Параметры используются для сравнения сценариев.")
+    capex = scenario_widget(st.number_input, f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", step=5000.0)
+    opex = scenario_widget(st.number_input, f"АП на 1 ТС/мес ({curr_symbol})", "v_op", step=100.0)
+    acc_eff = scenario_widget(st.slider, "Снижение аварийности со SKAI (%)", "v_eff_acc", 80, min_value=0, max_value=100, step=5) / 100
+    groups, count = module_targets(video_name)
+    video_settings = {"capex": capex * count, "opex": opex * count, "acc_eff": acc_eff, "groups": groups}
+if video_name in selected_modules:
+    modules_raw[video_name] = video_settings
 
 if "Безопасное вождение" in selected_modules:
     with st.sidebar.expander("Модуль: Безопасное вождение", expanded=False):
@@ -702,15 +708,13 @@ for group, metrics in group_metrics.items():
                 modules_payload[name]["direct"] += saving
                 savings_by_cat[category] += saving
 
-video_name = "Видеоаналитика"
 scoring_name = "Безопасное вождение"
-video = modules_raw.get(video_name, {})
 scoring = modules_raw.get(scoring_name, {})
-video_groups = video.get("groups", [])
+video_groups = video_settings["groups"]
 scoring_groups = scoring.get("groups", [])
 
 for group, metrics in group_metrics.items():
-    video_eff = video.get("acc_eff", 0.0) if group in video_groups else 0.0
+    video_eff = video_settings["acc_eff"] if video_name in selected_modules and group in video_groups else 0.0
     scoring_eff = scoring.get("acc_eff", 0.0) if group in scoring_groups else 0.0
     # Пересекающуюся часть предотвращенных ДТП делим поровну.
     overlap = video_eff * scoring_eff
@@ -724,10 +728,11 @@ for group, metrics in group_metrics.items():
             savings_by_cat["acc_direct"] += direct_saving
             savings_by_cat["acc_tco"] += indirect_saving
 
-if video_groups:
-    covered_mileage = sum(custom_fleet_params[g]["mileage"] * fleet_quantities[g] for g in video_groups)
-    total_loss_saving = total_loss_monthly_risk * covered_mileage / total_mileage_year * video["acc_eff"] * fault_ratio
-    insurance_saving = sum(group_metrics[g]["ins_before"] for g in video_groups) * insurance_discount
+covered_mileage = sum(custom_fleet_params[g]["mileage"] * fleet_quantities[g] for g in video_groups)
+video_total_loss_at_full_efficiency = total_loss_monthly_risk * covered_mileage / total_mileage_year * fault_ratio
+insurance_saving = sum(group_metrics[g]["ins_before"] for g in video_groups) * insurance_discount
+if video_name in selected_modules:
+    total_loss_saving = video_total_loss_at_full_efficiency * video_settings["acc_eff"]
     modules_payload[video_name]["direct"] += total_loss_saving
     modules_payload[video_name]["insurance"] = insurance_saving
     savings_by_cat["total_loss"] = total_loss_saving
@@ -856,13 +861,19 @@ def accumulated_savings(month, regular_saving, insurance_saving):
     return regular_saving * month + insurance_saving * max(0, month - months_before_discount)
 
 
-if net_before_discount > 0 and (total_insurance_saving == 0 or total_capex <= net_before_discount * months_before_discount):
-    payback_period = total_capex / net_before_discount
-elif net_monthly_benefit > 0:
-    outstanding = total_capex - net_before_discount * months_before_discount
-    payback_period = months_before_discount + outstanding / net_monthly_benefit
-else:
-    payback_period = math.inf
+def calculate_payback(capex, net_before_insurance, insurance):
+    if net_before_insurance > 0 and (
+        insurance == 0 or capex <= net_before_insurance * months_before_discount
+    ):
+        return capex / net_before_insurance
+    net_after_insurance = net_before_insurance + insurance
+    if net_after_insurance <= 0:
+        return math.inf
+    outstanding = capex - net_before_insurance * months_before_discount
+    return months_before_discount + outstanding / net_after_insurance
+
+
+payback_period = calculate_payback(total_capex, net_before_discount, total_insurance_saving)
 
 horizon = 36
 project_cost = total_capex + total_opex_monthly * horizon
@@ -908,6 +919,155 @@ m_html = f"""
 </div>
 """
 st.markdown(m_html, unsafe_allow_html=True)
+
+
+st.divider()
+st.subheader("Оценка эффекта видеоаналитики")
+comparison_tab, threshold_tab, pilot_tab = st.tabs(
+    ["Сравнение сценариев", "Порог окупаемости", "Результаты пилота"]
+)
+
+with comparison_tab:
+    st.caption("Выберите группы ТС, стоимость и базовую эффективность в настройках модуля «Видеоаналитика» слева.")
+    video_horizon = scenario_widget(st.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1)
+    sensitivity = scenario_widget(st.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5) / 100
+
+    video_capex = video_settings["capex"]
+    video_opex = video_settings["opex"]
+    video_cost = video_capex + video_opex * video_horizon
+    direct_at_full_efficiency = 0.0
+    indirect_at_full_efficiency = 0.0
+    accidents_at_full_efficiency = 0.0
+    for group in video_groups:
+        scoring_eff = scoring["acc_eff"] if group in scoring_groups else 0.0
+        residual = (1 - scoring_eff) * fault_ratio
+        metrics = group_metrics[group]
+        direct_at_full_efficiency += metrics["direct_acc_before"] * residual
+        indirect_at_full_efficiency += (metrics["tco_acc_before"] - metrics["direct_acc_before"]) * residual
+        accidents_at_full_efficiency += custom_fleet_params[group]["accidents_year"] * residual
+
+    monthly_at_full_efficiency = direct_at_full_efficiency / 12 + video_total_loss_at_full_efficiency
+    if is_tco:
+        monthly_at_full_efficiency += indirect_at_full_efficiency / 12
+
+    base_eff = video_settings["acc_eff"]
+    base_video_net = accumulated_savings(
+        video_horizon, monthly_at_full_efficiency * base_eff, insurance_saving
+    ) - video_cost
+    baseline_net = (
+        accumulated_savings(video_horizon, total_monthly_saving, total_insurance_saving)
+        - total_capex - total_opex_monthly * video_horizon
+    )
+    if video_name in selected_modules:
+        baseline_net -= base_video_net
+
+    if not video_groups:
+        st.info("Выберите хотя бы одну группу с ненулевым количеством ТС.")
+    else:
+        capex_col, opex_col = st.columns(2)
+        capex_col.metric("Дополнительные стартовые затраты", f"{fmt(video_capex)} {curr_symbol}")
+        opex_col.metric("Дополнительные расходы в месяц", f"{fmt(video_opex)} {curr_symbol}")
+        st.caption(
+            f"Остальные модули и состав парка одинаковы. В расчёте используется режим «{mode_title}». "
+            "Если выбран скоринг, видеоаналитика влияет только на остаточный риск после скоринга."
+        )
+        cases = (
+            ("Консервативный", max(0.0, base_eff - sensitivity)),
+            ("Базовый", base_eff),
+            ("Оптимистичный", min(1.0, base_eff + sensitivity)),
+        )
+        project_column = f"Эффект проекта за {video_horizon} мес., {curr_symbol}"
+        change_column = f"Вклад видеоаналитики за {video_horizon} мес., {curr_symbol}"
+        comparison_rows = [{
+            "Сценарий": "Без видеоаналитики",
+            "Эффективность на контролируемые ДТП": "—",
+            project_column: fmt(baseline_net),
+            change_column: "—",
+            "Окупаемость видеоаналитики": "—",
+        }]
+        for label, efficiency in cases:
+            monthly = monthly_at_full_efficiency * efficiency
+            incremental_net = accumulated_savings(video_horizon, monthly, insurance_saving) - video_cost
+            video_payback = calculate_payback(video_capex, monthly - video_opex, insurance_saving)
+            comparison_rows.append({
+                "Сценарий": label,
+                "Эффективность на контролируемые ДТП": f"{efficiency:.0%}",
+                project_column: fmt(baseline_net + incremental_net),
+                change_column: fmt(incremental_net),
+                "Окупаемость видеоаналитики": f"{video_payback:.1f} мес." if math.isfinite(video_payback) else "Не окупается",
+            })
+        st.dataframe(pd.DataFrame(comparison_rows), hide_index=True, width="stretch")
+        if insurance_saving > 0:
+            st.caption(f"В сценариях с видеоаналитикой учтена прогнозная страховая скидка с {insurance_start_month}-го месяца.")
+
+with threshold_tab:
+    st.caption(
+        f"Горизонт оценки из раздела «Сравнение сценариев» — {video_horizon} мес. "
+        "Порог рассчитан по прямому ущербу от ДТП, без скидки на страхование, простоев и риска «Тотал»."
+    )
+    if not video_groups:
+        st.info("Выберите группы ТС для оснащения в настройках видеоаналитики.")
+    elif video_cost == 0:
+        st.metric("ДТП, которые нужно предотвращать в год", "0")
+        st.caption("Затраты на видеоаналитику в выбранном сценарии равны нулю.")
+    elif direct_at_full_efficiency <= 0 or accidents_at_full_efficiency <= 0:
+        st.info("Для порога нужен положительный прямой ущерб по ДТП, на которые видеоаналитика ещё может повлиять.")
+    else:
+        average_damage = direct_at_full_efficiency / accidents_at_full_efficiency
+        required_accidents = video_cost / (video_horizon / 12) / average_damage
+        expected_accidents = accidents_at_full_efficiency * base_eff
+        required_efficiency = required_accidents / accidents_at_full_efficiency
+        needed_col, expected_col = st.columns(2)
+        needed_col.metric("ДТП в год для окупаемости", f"{required_accidents:.1f}")
+        expected_col.metric("ДТП в год по базовому прогнозу", f"{expected_accidents:.1f}")
+        st.caption(
+            f"Средний прямой ущерб по доступным для предотвращения ДТП — {fmt(average_damage)} {curr_symbol}. "
+            f"Для окупаемости требуется эффективность {required_efficiency:.1%} на оставшиеся контролируемые ДТП."
+        )
+        if required_efficiency > 1:
+            st.info("При этих условиях окупаемость за выбранный срок недостижима за счёт одного прямого ущерба.")
+
+with pilot_tab:
+    st.caption(
+        "Введите данные за один период для сопоставимых групп ТС. Сравнение учитывает пробег. "
+        "Показатели пилота отображаются отдельно от финансового прогноза."
+    )
+    pilot_rates = {}
+    for key, title, column in zip(("video", "control"), ("С видеоаналитикой", "Контрольная группа"), st.columns(2)):
+        with column:
+            st.markdown(f"**{title}**")
+            distance = scenario_widget(st.number_input, "Пробег, км", f"pilot_{key}_km", 0, min_value=0, step=1000)
+            accidents = scenario_widget(st.number_input, "Количество ДТП", f"pilot_{key}_accidents", 0, min_value=0, step=1)
+            damage = scenario_widget(st.number_input, f"Прямой ущерб, {curr_symbol}", f"pilot_{key}_damage", step=1000.0)
+            if distance > 0:
+                pilot_rates[key] = (accidents / distance * 1_000_000, damage / distance * 1_000_000)
+
+    if len(pilot_rates) == 2:
+        pilot_rows = []
+        for index, (indicator, formatter) in enumerate((
+            ("ДТП на 1 млн км", lambda value: f"{value:.2f}"),
+            (f"Прямой ущерб на 1 млн км, {curr_symbol}", fmt),
+        )):
+            video_rate = pilot_rates["video"][index]
+            control_rate = pilot_rates["control"][index]
+            pilot_rows.append({
+                "Показатель": indicator,
+                "С видеоаналитикой": formatter(video_rate),
+                "Контрольная группа": formatter(control_rate),
+                "Разница с контролем": f"{(video_rate / control_rate - 1):+.1%}" if control_rate > 0 else "Н/Д",
+            })
+        st.dataframe(pd.DataFrame(pilot_rows), hide_index=True, width="stretch")
+        st.caption("При малом числе ДТП сравнение описывает наблюдения пилота. Для оценки устойчивости эффекта нужен дополнительный пробег.")
+    else:
+        st.info("Для сравнения укажите пробег больше нуля в обеих группах.")
+
+    st.markdown("**Проверка предупреждений**")
+    confirmed_col, false_col = st.columns(2)
+    confirmed_alerts = scenario_widget(confirmed_col.number_input, "Подтверждённые предупреждения", "pilot_confirmed_alerts", 0, min_value=0, step=1)
+    false_alerts = scenario_widget(false_col.number_input, "Ложные предупреждения", "pilot_false_alerts", 0, min_value=0, step=1)
+    reviewed_alerts = confirmed_alerts + false_alerts
+    if reviewed_alerts:
+        st.metric("Доля ложных среди проверенных предупреждений", f"{false_alerts / reviewed_alerts:.1%}")
 
 # ==========================================
 # РАСЧЕТ СТОИМОСТИ РИСКА ДТП НА 100 КМ ПРОБЕГА СО ССЫЛКАМИ-ЯКОРЯМИ
@@ -1002,54 +1162,56 @@ st.markdown("---")
 st.subheader(f"Динамика окупаемости и чистый эффект по продуктам ({mode_title})")
 
 months = range(horizon + 1)
-chart_rows = []
-total_savings_by_module = {}
+if modules_payload:
+    chart_rows = []
+    total_savings_by_module = {}
 
-for m in months:
-    for module_name, metrics in modules_payload.items():
-        gross = accumulated_savings(m, metrics["monthly_saving"], metrics["insurance"])
-        accumulated_net_effect = gross - metrics["capex"] - metrics["opex"] * m
+    for m in months:
+        for module_name, metrics in modules_payload.items():
+            gross = accumulated_savings(m, metrics["monthly_saving"], metrics["insurance"])
+            accumulated_net_effect = gross - metrics["capex"] - metrics["opex"] * m
 
-        chart_rows.append({
-            "Месяц": m,
-            "Продукт": module_name,
-            "Чистый финансовый эффект": accumulated_net_effect
-        })
-        
-        if m == horizon:
-            total_savings_by_module[module_name] = accumulated_net_effect
+            chart_rows.append({
+                "Месяц": m,
+                "Продукт": module_name,
+                "Чистый финансовый эффект": accumulated_net_effect
+            })
 
-df_chart = pd.DataFrame(chart_rows)
+            if m == horizon:
+                total_savings_by_module[module_name] = accumulated_net_effect
 
-chart_col1, chart_col2 = st.columns([2, 1])
-with chart_col1:
-    fig_line = px.line(
-        df_chart, 
-        x="Месяц", 
-        y="Чистый финансовый эффект", 
-        color="Продукт", 
-        color_discrete_sequence=px.colors.qualitative.Safe
-    )
-    fig_line.add_hline(y=0, line_dash="dash", line_color="#FF4B4B", annotation_text="Точка окупаемости", annotation_position="bottom right")
-    fig_line.update_layout(
-        margin=dict(l=10, r=10, t=10, b=10), 
-        xaxis_title="Месяц", 
-        yaxis_title=f"Чистый финансовый эффект ({curr_symbol})", 
-        hovermode="x unified"
-    )
-    st.plotly_chart(fig_line, width="stretch")
-    
-with chart_col2:
-    effect_column = f"Чистый эффект за {horizon} мес. ({curr_symbol})"
-    effects = pd.DataFrame(total_savings_by_module.items(), columns=["Продукт", effect_column])
-    effects["Результат"] = np.where(effects[effect_column] < 0, "Убыток", "Чистый эффект")
-    fig_effects = px.bar(
-        effects, x=effect_column, y="Продукт", color="Результат",
-        color_discrete_map={"Убыток": "#B91C1C", "Чистый эффект": "#2563EB"},
-    )
-    fig_effects.update_layout(margin=dict(l=10, r=10, t=10, b=10), showlegend=False, yaxis_title=None)
-    fig_effects.add_vline(x=0, line_color="#64748B")
-    st.plotly_chart(fig_effects, width="stretch")
+    df_chart = pd.DataFrame(chart_rows)
+
+    chart_col1, chart_col2 = st.columns([2, 1])
+    with chart_col1:
+        fig_line = px.line(
+            df_chart,
+            x="Месяц",
+            y="Чистый финансовый эффект",
+            color="Продукт",
+            color_discrete_sequence=px.colors.qualitative.Safe
+        )
+        fig_line.add_hline(y=0, line_dash="dash", line_color="#FF4B4B", annotation_text="Точка окупаемости", annotation_position="bottom right")
+        fig_line.update_layout(
+            margin=dict(l=10, r=10, t=10, b=10),
+            xaxis_title="Месяц",
+            yaxis_title=f"Чистый финансовый эффект ({curr_symbol})",
+            hovermode="x unified"
+        )
+        st.plotly_chart(fig_line, width="stretch")
+
+    with chart_col2:
+        effect_column = f"Чистый эффект за {horizon} мес. ({curr_symbol})"
+        effects = pd.DataFrame(total_savings_by_module.items(), columns=["Продукт", effect_column])
+        effects["Результат"] = np.where(effects[effect_column] < 0, "Убыток", "Чистый эффект")
+        fig_effects = px.bar(
+            effects, x=effect_column, y="Продукт", color="Результат",
+            color_discrete_map={"Убыток": "#B91C1C", "Чистый эффект": "#2563EB"},
+        )
+        fig_effects.update_layout(margin=dict(l=10, r=10, t=10, b=10), showlegend=False, yaxis_title=None)
+        fig_effects.add_vline(x=0, line_color="#64748B")
+        st.plotly_chart(fig_effects, width="stretch")
+
 
 # ==========================================
 # 7. ПОДРОБНЫЙ ГРАФИК ОКУПАЕМОСТИ ПО МЕСЯЦАМ
