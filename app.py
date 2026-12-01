@@ -54,13 +54,12 @@ html {
     position: sticky !important;
     top: 0 !important;
     z-index: 999999 !important;
-    background-color: var(--secondary-background-color, #f0f2f6) !important;
+    background: light-dark(#FFFFFF, #111A2A) !important;
     height: auto !important;
     min-height: 75px !important;
     padding-top: 1rem !important;
     padding-bottom: 0.8rem !important;
-    border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.03) !important;
+    border-bottom: 1px solid var(--skai-rule);
 }
 
 [data-testid="stSidebarHeader"] > div,
@@ -86,9 +85,9 @@ img[data-testid="stLogo"] {
     width: 20px !important;
     height: 20px !important;
     border-radius: 50% !important;
-    background-color: #F8FAFC !important;
-    border: 1px solid #CBD5E1 !important;
-    color: #64748B !important;
+    background: var(--skai-accent-soft) !important;
+    border: 0 !important;
+    color: var(--skai-accent) !important;
     text-decoration: none !important;
     margin-left: 6px !important;
     vertical-align: middle !important;
@@ -100,9 +99,7 @@ img[data-testid="stLogo"] {
 
 .anchor-badge:hover {
     color: #FFFFFF !important;
-    background-color: #2563EB !important;
-    border-color: #2563EB !important;
-    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25) !important;
+    background: #155AD5 !important;
     transform: translateY(-1px) !important;
 }
 
@@ -116,12 +113,12 @@ img[data-testid="stLogo"] {
 /* 4. Анимация мягкой светло-серой подсветки строки */
 @keyframes highlightBrief {
     0% {
-        background-color: #E2E8F0;
-        box-shadow: 0 0 0 8px #E2E8F0;
+        background: var(--skai-accent-soft);
+        box-shadow: 0 0 0 8px var(--skai-accent-soft);
     }
     65% {
-        background-color: #E2E8F0;
-        box-shadow: 0 0 0 8px #E2E8F0;
+        background: var(--skai-accent-soft);
+        box-shadow: 0 0 0 8px var(--skai-accent-soft);
     }
     100% {
         background-color: transparent;
@@ -134,49 +131,194 @@ img[data-testid="stLogo"] {
     border-radius: 6px !important;
 }
 
-/* Фон секций методологии */
-[data-testid="stMain"] [data-testid="stExpander"] details {
-    border: none;
-    background-color: var(--secondary-background-color, #f0f2f6);
+/* Единая палитра и блоки расчёта */
+.stApp {
+    --skai-panel: light-dark(#F2F6FD, #17263D);
+    --skai-tile: light-dark(#FFFFFF, #1C2E48);
+    --skai-accent-soft: light-dark(#E4EFFF, #223A60);
+    --skai-accent: light-dark(#155AD5, #9EC0FF);
+    --skai-muted: light-dark(#4A607C, #B0C0D9);
+    --skai-rule: light-dark(#DAE6F7, #304766);
+    --skai-loss: light-dark(#9C4053, #F4A5B3);
+}
+[data-testid="stVerticalBlock"][class*="st-key-skai-result-"] {
+    background: var(--skai-panel);
+    border-radius: 1.25rem;
+    padding: clamp(1rem, 2vw, 1.75rem);
+    margin-bottom: 0.55rem;
+    gap: 1.15rem;
+    container-type: inline-size;
+}
+[data-testid="stVerticalBlock"].st-key-skai-result-project {
+    background: var(--skai-accent-soft);
+}
+[class*="st-key-skai-result-"] h3 {
+    padding: 0;
+    font-size: clamp(1.1rem, 2.2vw, 1.45rem);
+    letter-spacing: -0.018em;
+}
+[class*="st-key-skai-result-"] [data-baseweb="tab-list"] {
+    border-bottom: 1px solid var(--skai-rule);
+}
+[class*="st-key-skai-result-"] :is(
+    [data-baseweb="tab-list"], [role="tab"], [role="tabpanel"],
+    [data-testid="stExpander"] details, [data-testid="stExpander"] summary
+) {
+    background: transparent;
+}
+[class*="st-key-skai-result-"] [data-testid="stExpander"] details {
+    border: 0;
+}
+[class*="st-key-skai-result-"] [data-testid="stExpander"] summary {
+    border-bottom: 1px solid var(--skai-rule);
+    color: var(--skai-accent);
+}
+.skai-tiles {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.85rem;
+}
+@container (min-width: 29rem) {
+    .skai-tiles {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@container (min-width: 52rem) {
+    .skai-tiles {
+        grid-template-columns: repeat(var(--skai-tile-columns), minmax(0, 1fr));
+    }
+}
+.skai-tile {
+    display: grid;
+    align-content: start;
+    gap: 0.45rem;
+    border-radius: 0.9rem;
+    padding: 1rem;
+    background: var(--skai-tile);
+}
+.skai-tile-label {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.4rem;
+    color: var(--skai-muted);
+    font-size: 0.84rem;
+    line-height: 1.4;
+    font-weight: 650;
+}
+.skai-tile-value {
+    font-size: clamp(1.15rem, 1rem + 0.8vw, 1.75rem);
+    font-weight: 740;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.skai-tile-accent .skai-tile-value {
+    color: var(--skai-accent);
+}
+.skai-tile-note {
+    color: var(--skai-muted);
+    font-size: 0.79rem;
+    line-height: 1.45;
+}
+.skai-tile-dot {
+    flex: none;
+    width: 0.48rem;
+    height: 0.48rem;
+    border-radius: 50%;
+    margin-top: 0.35rem;
+    background: var(--skai-dot);
+}
+.skai-tile-name {
+    flex: 1;
+}
+.skai-distribution {
+    display: flex;
+    height: 0.35rem;
+    overflow: hidden;
+    border-radius: 1rem;
+    background: var(--skai-rule);
+    margin-bottom: 0.8rem;
+}
+.skai-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+}
+.skai-table-scroll:focus-visible {
+    outline: 2px solid var(--skai-accent);
+    outline-offset: 2px;
+}
+table.skai-result-table {
+    width: 100%;
+    min-width: 32rem;
+    margin: 0;
+    border: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: 0.8rem;
+    overflow: hidden;
+    background: var(--skai-tile);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+}
+.skai-result-table :is(th, td) {
+    padding: 0.7rem 0.85rem;
+    border: 0;
+    border-bottom: 1px solid var(--skai-rule);
+    text-align: left;
+}
+.skai-result-table th {
+    background: var(--skai-accent-soft);
+    color: var(--skai-muted);
+    font-weight: 700;
+}
+.skai-result-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.skai-result-table tbody tr:hover td {
+    background: var(--skai-panel);
+}
+.skai-result-table .skai-amount,
+.skai-monthly-table :is(th, td):not(:first-child) {
+    text-align: right;
+}
+.skai-result-table td.skai-amount,
+.skai-monthly-table td {
+    white-space: nowrap;
+}
+.skai-result-table .skai-gain {
+    color: var(--skai-accent);
+    font-weight: 650;
+}
+.skai-result-table .skai-loss {
+    color: var(--skai-loss);
+    font-weight: 650;
 }
 
-/* 5. Интерактивная таблица TCO */
-.styled-tco-table {
-    border-collapse: collapse;
-    width: 100%;
-    font-family: inherit;
-    font-size: 14px;
-    margin: 12px 0;
-    border-radius: 6px;
-    overflow: hidden;
-    background-color: #F8FAFC;
+/* Поля фильтров на фоне боковой панели */
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"][class*="st-key-skai-card-"] {
+    background: transparent;
+    padding: 0.8rem 0 0;
+    border-top: 1px solid var(--skai-rule);
+    border-radius: 0;
 }
-.styled-tco-table th {
-    background-color: #E2E8F0;
-    color: #475569;
-    text-align: left;
-    padding: 10px 14px;
-    font-weight: 600;
-    border-bottom: 2px solid #E2E8F0;
-}
-.styled-tco-table td {
-    padding: 10px 14px;
-    border-bottom: 1px solid #F1F5F9;
-    color: #1E293B;
-}
-.styled-tco-table tr:hover {
-    background-color: #F1F5F9;
+:is([data-testid="stSidebar"], .st-key-skai-result-video) :is(
+    [data-testid="stSelectbox"] [role="group"], [data-testid="stNumberInputContainer"],
+    [data-baseweb="input"], [data-baseweb="select"] > div
+) {
+    background: transparent;
 }
 
 /* Мастер и группы полей */
-[data-testid="stMainBlockContainer"]:has(.st-key-skai-wizard) {
+[data-testid="stMainBlockContainer"]:has(.st-key-skai-wizard, .st-key-skai-result-project) {
     padding-top: clamp(4.4rem, 6vw, 5rem);
 }
 .st-key-skai-wizard {
     max-width: 960px;
     margin-inline: auto;
 }
-.st-key-skai-wizard h1 {
+[data-testid="stMainBlockContainer"]:has(.st-key-skai-wizard, .st-key-skai-result-project) h1 {
     font-size: clamp(1.65rem, 3.5vw, 2.65rem);
     letter-spacing: -0.035em;
 }
@@ -270,10 +412,6 @@ img[data-testid="stLogo"] {
     background: light-dark(#DCE8FF, #344771);
     border-radius: 999px;
     padding: 0.25rem 0.65rem;
-}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"][class*="st-key-skai-card-"] {
-    padding: 0.9rem;
-    border-radius: 0.9rem;
 }
 @container (min-width: 36rem) {
     [data-testid="stVerticalBlock"][class*="st-key-skai-fields-"] {
@@ -1020,102 +1158,98 @@ if video_name in selected_modules:
 # ==========================================
 # 6. РЕНДЕРИНГ ИНТЕРФЕЙСА И РАСЧЕТ МЕТРИК
 # ==========================================
-bar_colors = ["#2563EB", "#0EA5E9", "#64748B", "#F59E0B"]
+CHART_COLORS = ("#155AD5", "#117F9B", "#6878C4", "#466490", "#268CC5")
+CHART_LOSS_COLOR = "#BD6072"
+CHART_REFERENCE_COLOR = "#738BA8"
 
-distribution_bar_html = "<div style='display: flex; height: 6px; width: 100%; border-radius: 3px; overflow: hidden; background-color: #E2E8F0; margin: 12px 0 16px 0;'>"
-for idx, (name, cp) in enumerate(custom_fleet_params.items()):
-    qty = cp["qty"]
-    share = (qty / total_fleet_size * 100) if total_fleet_size > 0 else 0
-    color = bar_colors[idx % len(bar_colors)]
-    if share > 0:
-        distribution_bar_html += f"<div style='width: {share}%; background-color: {color};' title='{name}: {share:.1f}%'></div>"
-distribution_bar_html += "</div>"
 
+def result_section(key, title):
+    section = st.container(key=f"skai-result-{key}")
+    section.subheader(title)
+    return section
+
+
+def result_tile(label, value, *, note="", anchor=None, accent=False, dot=None):
+    classes = "skai-tile skai-tile-accent" if accent else "skai-tile"
+    dot_html = f'<span class="skai-tile-dot" style="--skai-dot: {dot}"></span>' if dot else ""
+    badge = make_anchor_badge(anchor, f"Методика расчёта. {label}") if anchor else ""
+    note_html = f'<div class="skai-tile-note">{escape(note)}</div>' if note else ""
+    return (
+        f'<div class="{classes}"><div class="skai-tile-label">'
+        f'{dot_html}<span class="skai-tile-name">{escape(label)}</span>{badge}</div>'
+        f'<div class="skai-tile-value">{escape(value)}</div>{note_html}</div>'
+    )
+
+
+def render_tiles(section, *tiles):
+    section.markdown(
+        f'<div class="skai-tiles" style="--skai-tile-columns: {len(tiles)}">{"".join(tiles)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_result_table(section, table, label):
+    section.markdown(
+        f'<div class="skai-table-scroll" tabindex="0" role="region" aria-label="{escape(label)}">'
+        f'{table}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+project_section = result_section("project", "Экономические показатели проекта")
+fleet_section = result_section("fleet", "Состав парка и базовые риски")
+video_section = result_section("video", "Оценка эффекта видеоаналитики")
+cost_section = result_section("cost", "Затраты и риск ДТП")
+payback_section = result_section("payback", "Динамика окупаемости")
+method_section = result_section("method", "Методика расчёта")
+
+fleet_tiles = [result_tile("Общий объём парка", f"{total_fleet_size} ТС", note=f"{fmt(total_mileage_year)} км/год", accent=True)]
+distribution_segments = []
 risk_profiles = {
     "Магистральный тягач (Фура)": "Трассовые ДТП (сон/дистанция), непроизводительный ХХ на стоянках",
     "Самосвал / Тяжелая спецтехника": "Холостой ход на погрузке, маневрирование в ограниченном пространстве",
-    "Легкий коммерческий транспорт / Корпоративные авто": "Плотный городской трафик, превышение скорости, отвлечение на телефон"
+    "Легкий коммерческий транспорт / Корпоративные авто": "Плотный городской трафик, превышение скорости, отвлечение на телефон",
 }
 
-cards_html = f"""<div style="display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px;">
-<div style="flex: 1 1 180px; background-color: #E8F1FF; border-radius: 8px; padding: 14px 18px;">
-<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #475569; margin-bottom: 4px;">Общий объем парка</div>
-<div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.1;">{total_fleet_size} <span style="font-size: 14px; font-weight: 500; color: #64748B;">ТС</span></div>
-<div style="font-size: 12px; color: #64748B; margin-top: 6px;">100% расчетной базы</div>
-</div>"""
+for color, (name, params) in zip(CHART_COLORS, custom_fleet_params.items()):
+    qty = params["qty"]
+    share = qty / total_fleet_size * 100
+    if share > 0:
+        distribution_segments.append(
+            f'<div style="width: {share}%; background: {color}" title="{escape(name)}: {share:.1f}%"></div>'
+        )
+    fleet_tiles.append(result_tile(
+        name.split(" (")[0], f"{qty} ТС · {share:.1f}%",
+        note=f"{fmt(params['mileage'] * qty)} км/год. {risk_profiles[name]}",
+        dot=color,
+    ))
 
-for idx, (name, cp) in enumerate(custom_fleet_params.items()):
-    clean_name = name.split(" (")[0]
-    qty = cp["qty"]
-    share = (qty / total_fleet_size * 100) if total_fleet_size > 0 else 0
-    color = bar_colors[idx % len(bar_colors)]
-    group_mileage = cp["mileage"] * qty
-    profile_text = risk_profiles.get(name, "Операционные риски эксплуатации")
-    
-    cards_html += f"""<div style="flex: 1 1 230px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-<div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
-<div style="width: 8px; height: 8px; border-radius: 50%; background-color: {color};"></div>
-<div style="font-size: 12px; font-weight: 600; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{clean_name}">{clean_name}</div>
-</div>
-<div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.1;">{qty} <span style="font-size: 14px; font-weight: 500; color: #64748B;">ТС</span> <span style="font-size: 13px; font-weight: 600; color: {color};">({share:.1f}%)</span></div>
-<div style="font-size: 12px; color: #64748B; margin-top: 4px;">Пробег группы: {fmt(group_mileage)} км/год</div>
-<div style="font-size: 11px; color: #94A3B8; margin-top: 6px; line-height: 1.3;">Фокус: {profile_text}</div>
-</div>"""
-
-cards_html += "</div>"
-st.markdown(distribution_bar_html + cards_html, unsafe_allow_html=True)
-
-# ОЦЕНКА ЗОНЫ ПОТЕРЬ СО ССЫЛКАМИ-ЯКОРЯМИ
-annual_direct_accidents = total_direct_accident_damage_before
-annual_fuel_total = total_fuel_before * 12
-annual_waste_fuel = annual_fuel_total * 0.12
-annual_reserve_waste = total_reserve_cost_monthly_before * 12
-
-st.markdown(
-    f"""
-    <div style="background-color: #EFF6FF; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
-        <div style="font-size: 13px; font-weight: 700; color: #1E293B; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">
-            Оценка структуры рисков автопарка до внедрения платформы SKAI
-        </div>
-        <div style="display: flex; gap: 16px; flex-wrap: wrap;">
-            <div style="flex: 1 1 210px; background-color: #FEE2E2; border-radius: 6px; padding: 10px 14px;">
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                    <div style="font-size: 12px; font-weight: 600; color: #991B1B;">Прямой ущерб от ДТП</div>
-                    {make_anchor_badge("just-accidents", "Смотреть обоснование")}
-                </div>
-                <div style="font-size: 20px; font-weight: 700; color: #B91C1C; margin: 2px 0;">~{fmt(annual_direct_accidents)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #475569;">Счета СТО при {total_accidents_year:.1f} ДТП/год (вина: {int(fault_ratio*100)}%)</div>
-            </div>
-            <div style="flex: 1 1 210px; background-color: #FFE4E6; border-radius: 6px; padding: 10px 14px;">
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                    <div style="font-size: 12px; font-weight: 600; color: #9F1239;">Содержание резерва ТС</div>
-                    {make_anchor_badge("just-reserve", "Смотреть обоснование")}
-                </div>
-                <div style="font-size: 20px; font-weight: 700; color: #BE123C; margin: 2px 0;">~{fmt(annual_reserve_waste)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #475569;">Расходы на {reserve_fleet_qty} подменных ТС резервного парка</div>
-            </div>
-            <div style="flex: 1 1 210px; background-color: #FEF3C7; border-radius: 6px; padding: 10px 14px;">
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                    <div style="font-size: 12px; font-weight: 600; color: #92400E;">Балласт по ГСМ (ХХ и съезды)</div>
-                    {make_anchor_badge("just-fuel", "Смотреть обоснование")}
-                </div>
-                <div style="font-size: 20px; font-weight: 700; color: #92400E; margin: 2px 0;">~{fmt(annual_waste_fuel)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #475569;">10–14% топлива сжигается впустую на стоянках и приписках</div>
-            </div>
-            <div style="flex: 1 1 210px; background-color: #E2E8F0; border-radius: 6px; padding: 10px 14px;">
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                    <div style="font-size: 12px; font-weight: 600; color: #334155;">Актуарный риск (Тотал)</div>
-                    {make_anchor_badge("just-totalloss", "Смотреть обоснование")}
-                </div>
-                <div style="font-size: 20px; font-weight: 700; color: #475569; margin: 2px 0;">~{fmt(total_loss_monthly_risk * 12)} {curr_symbol}/год</div>
-                <div style="font-size: 11px; color: #475569;">Вероятность 1 тяжелого ДТП раз в {total_loss_freq_years} г.</div>
-            </div>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
+fleet_section.markdown(
+    f'<div class="skai-distribution" aria-hidden="true">{"".join(distribution_segments)}</div>',
+    unsafe_allow_html=True,
 )
-st.markdown("---")
+render_tiles(fleet_section, *fleet_tiles)
+fleet_section.markdown("#### Риски и расходы до внедрения")
+render_tiles(
+    fleet_section,
+    result_tile(
+        "Прямой ущерб от ДТП", f"≈ {fmt(total_direct_accident_damage_before)} {curr_symbol}/год",
+        note=f"{total_accidents_year:.1f} ДТП в год. Доля ДТП по вине водителей парка: {fault_ratio:.0%}.",
+        anchor="just-accidents",
+    ),
+    result_tile(
+        "Содержание резерва ТС", f"≈ {fmt(total_reserve_cost_monthly_before * 12)} {curr_symbol}/год",
+        note=f"Подменных ТС: {reserve_fleet_qty}.", anchor="just-reserve",
+    ),
+    result_tile(
+        "Потери ГСМ из-за простоя и нецелевого пробега", f"≈ {fmt(total_fuel_before * 12 * 0.12)} {curr_symbol}/год",
+        note="Оценка по допущению о доле потерь 12%.", anchor="just-fuel",
+    ),
+    result_tile(
+        "Риск тяжёлых ДТП", f"≈ {fmt(total_loss_monthly_risk * 12)} {curr_symbol}/год",
+        note=f"Модельная частота: одно тяжёлое ДТП за {total_loss_freq_years} г.", anchor="just-totalloss",
+    ),
+)
 
 is_tco = calc_mode == TCO_MODE
 mode_title = "полного TCO расчета" if is_tco else "прямого эффекта"
@@ -1162,44 +1296,26 @@ monthly_saving_label = (
     else "Чистая экономия в месяц"
 )
 
-st.subheader("Экономические показатели проекта")
-m_html = f"""
-<div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px;">
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">Капитальные вложения (Стартовые инвестиции)</div>
-            {make_anchor_badge("meth-capex", "Методология расчета CAPEX")}
-        </div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{fmt(total_capex)} {curr_symbol}</div>
-    </div>
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">{monthly_saving_label}</div>
-            {make_anchor_badge("meth-net-benefit", "Методология расчета чистой экономии")}
-        </div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{fmt(net_monthly_benefit)} {curr_symbol}</div>
-        {f'<div style="font-size: 12px; color: #475569;">До скидки: {fmt(net_before_discount)} {curr_symbol}/мес</div>' if monthly_saving_label != "Чистая экономия в месяц" else ""}
-    </div>
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">Срок окупаемости инвестиций</div>
-            {make_anchor_badge("meth-payback", "Формула окупаемости проекта")}
-        </div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{f"{payback_period:.1f} мес." if math.isfinite(payback_period) else "Проект не окупается"}</div>
-    </div>
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="font-size: 13px; font-weight: 500; color: #475569; margin-bottom: 4px;">ROI за {horizon} месяцев</div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{roi_label}</div>
-        <div style="font-size: 12px; color: #475569;">Накопленный эффект: {fmt(project_net)} {curr_symbol}</div>
-    </div>
-</div>
-"""
-st.markdown(m_html, unsafe_allow_html=True)
+project_section.caption("Модель расчёта · " + ("Полный TCO" if is_tco else "Прямой экономический эффект"))
+render_tiles(
+    project_section,
+    result_tile(
+        "Капитальные вложения (Стартовые инвестиции)", f"{fmt(total_capex)} {curr_symbol}", anchor="meth-capex",
+    ),
+    result_tile(
+        monthly_saving_label, f"{fmt(net_monthly_benefit)} {curr_symbol}",
+        note=f"До скидки: {fmt(net_before_discount)} {curr_symbol}/мес" if monthly_saving_label != "Чистая экономия в месяц" else "",
+        anchor="meth-net-benefit",
+    ),
+    result_tile(
+        "Срок окупаемости инвестиций",
+        f"{payback_period:.1f} мес." if math.isfinite(payback_period) else "Проект не окупается",
+        anchor="meth-payback", accent=True,
+    ),
+    result_tile(f"ROI за {horizon} месяцев", roi_label, note=f"Накопленный эффект: {fmt(project_net)} {curr_symbol}", accent=True),
+)
 
-
-st.divider()
-st.subheader("Оценка эффекта видеоаналитики")
-comparison_tab, threshold_tab, pilot_tab = st.tabs(
+comparison_tab, threshold_tab, pilot_tab = video_section.tabs(
     ["Сравнение сценариев", "Порог окупаемости", "Результаты пилота"]
 )
 
@@ -1416,8 +1532,7 @@ with pilot_tab:
 # ==========================================
 # РАСЧЕТ СТОИМОСТИ РИСКА ДТП НА 100 КМ ПРОБЕГА СО ССЫЛКАМИ-ЯКОРЯМИ
 # ==========================================
-st.markdown("---")
-st.subheader("Анализ стоимости риска аварийности на 100 км пробега")
+cost_section.markdown("#### Риск ДТП на 100 км пробега")
 
 monthly_mileage_fleet = total_mileage_year / 12 if total_mileage_year > 0 else 1.0
 
@@ -1430,34 +1545,18 @@ risk_saving_per_100km = risk_per_100km_before - risk_per_100km_after
 
 fleet_risk_reduction_pct = (saved_accident_damage_mode / base_accident_damage_mode * 100) if base_accident_damage_mode > 0 else 0.0
 
-risk_cards_html = f"""
-<div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px;">
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">Стоимость риска ДТП до внедрения</div>
-            {make_anchor_badge("meth-risk-100km", "Формула риска ДТП на 100 км")}
-        </div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{risk_per_100km_before:.1f} {curr_symbol} / 100 км</div>
-    </div>
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">Стоимость риска ДТП со SKAI</div>
-            {make_anchor_badge("meth-risk-100km", "Формула риска ДТП со SKAI")}
-        </div>
-        <div style="font-size: 28px; font-weight: 700; color: #0F172A; line-height: 1.2;">{risk_per_100km_after:.1f} {curr_symbol} / 100 км</div>
-        <div style="font-size: 12px; font-weight: 600; color: #059669; margin-top: 4px;">↓ -{fleet_risk_reduction_pct:.0f}% к риску</div>
-    </div>
-    <div style="flex: 1 1 240px; background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-            <div style="font-size: 13px; font-weight: 500; color: #475569;">Чистая экономия на 100 км пути</div>
-            {make_anchor_badge("meth-risk-100km", "Формула экономии на 100 км")}
-        </div>
-        <div style="font-size: 28px; font-weight: 700; color: #059669; line-height: 1.2;">+{risk_saving_per_100km:.1f} {curr_symbol} / 100 км</div>
-    </div>
-</div>
-"""
-st.markdown(risk_cards_html, unsafe_allow_html=True)
-st.markdown("---")
+render_tiles(
+    cost_section,
+    result_tile("Стоимость риска ДТП до внедрения", f"{risk_per_100km_before:.1f} {curr_symbol} / 100 км", anchor="meth-risk-100km"),
+    result_tile(
+        "Стоимость риска ДТП со SKAI", f"{risk_per_100km_after:.1f} {curr_symbol} / 100 км",
+        note=f"Снижение риска на {fleet_risk_reduction_pct:.0f}%", anchor="meth-risk-100km",
+    ),
+    result_tile(
+        "Экономия на 100 км пробега", f"+{risk_saving_per_100km:.1f} {curr_symbol} / 100 км",
+        anchor="meth-risk-100km", accent=True,
+    ),
+)
 
 # ==========================================
 # ТАБЛИЦА ДЕТАЛИЗАЦИИ РАСХОДОВ СО ЗНАЧКАМИ-ЯКОРЯМИ
@@ -1478,17 +1577,17 @@ tco_rows_html = ""
 for item_name, b_cost, p_sav, f_type, anchor_id in tco_table_data:
     tco_rows_html += f"""<tr>
 <td>{item_name} {make_anchor_badge(anchor_id, "Смотреть методологию и формулу")}</td>
-<td style="font-weight: 500;">{b_cost}</td>
-<td style="color: #059669; font-weight: 600;">{p_sav}</td>
-<td style="color: #64748B;">{f_type}</td>
+<td class="skai-amount">{b_cost}</td>
+<td class="skai-amount skai-gain">{p_sav}</td>
+<td>{f_type}</td>
 </tr>"""
 
-tco_table_html = f"""<table class="styled-tco-table">
+tco_table_html = f"""<table class="skai-result-table">
 <thead>
 <tr>
 <th>Фактор / Статья расходов</th>
-<th>Базовые затраты до внедрения ({curr_symbol}/мес)</th>
-<th>Прогноз экономии от SKAI ({curr_symbol}/мес)</th>
+<th class="skai-amount">Базовые затраты до внедрения ({curr_symbol}/мес)</th>
+<th class="skai-amount">Прогноз экономии от SKAI ({curr_symbol}/мес)</th>
 <th>Тип фактора</th>
 </tr>
 </thead>
@@ -1497,14 +1596,12 @@ tco_table_html = f"""<table class="styled-tco-table">
 </tbody>
 </table>"""
 
-st.markdown(tco_table_html, unsafe_allow_html=True)
-st.markdown("---")
+cost_section.markdown("#### Расходы и экономия по статьям")
+render_result_table(cost_section, tco_table_html, "Расходы и экономия по статьям")
 
 # ==========================================
 # ГРАФИКИ ОКУПАЕМОСТИ И ЧИСТОГО ЭФФЕКТА
 # ==========================================
-st.subheader(f"Динамика окупаемости и чистый эффект по продуктам ({mode_title})")
-
 months = range(horizon + 1)
 if modules_payload:
     chart_rows = []
@@ -1526,41 +1623,48 @@ if modules_payload:
 
     df_chart = pd.DataFrame(chart_rows)
 
-    chart_col1, chart_col2 = st.columns([2, 1])
+    chart_col1, chart_col2 = payback_section.columns([3, 2], gap="medium")
     with chart_col1:
+        st.markdown("#### Накопленный эффект по месяцам")
         fig_line = px.line(
             df_chart,
             x="Месяц",
             y="Чистый финансовый эффект",
             color="Продукт",
-            color_discrete_sequence=px.colors.qualitative.Safe
+            color_discrete_sequence=CHART_COLORS
         )
-        fig_line.add_hline(y=0, line_dash="dash", line_color="#FF4B4B", annotation_text="Точка окупаемости", annotation_position="bottom right")
+        fig_line.add_hline(y=0, line_dash="dash", line_color=CHART_REFERENCE_COLOR, annotation_text="Точка окупаемости", annotation_position="bottom right")
         fig_line.update_layout(
             margin=dict(l=10, r=10, t=10, b=10),
             xaxis_title="Месяц",
             yaxis_title=f"Чистый финансовый эффект ({curr_symbol})",
-            hovermode="x unified"
+            hovermode="x unified",
+            legend_title_text=None,
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
         )
         st.plotly_chart(fig_line, width="stretch")
 
     with chart_col2:
+        st.markdown(f"#### Чистый эффект за {horizon} месяцев")
         effect_column = f"Чистый эффект за {horizon} мес. ({curr_symbol})"
         effects = pd.DataFrame(total_savings_by_module.items(), columns=["Продукт", effect_column])
         effects["Результат"] = np.where(effects[effect_column] < 0, "Убыток", "Чистый эффект")
         fig_effects = px.bar(
             effects, x=effect_column, y="Продукт", color="Результат",
-            color_discrete_map={"Убыток": "#B91C1C", "Чистый эффект": "#2563EB"},
+            color_discrete_map={"Убыток": CHART_LOSS_COLOR, "Чистый эффект": CHART_COLORS[0]},
         )
-        fig_effects.update_layout(margin=dict(l=10, r=10, t=10, b=10), showlegend=False, yaxis_title=None)
-        fig_effects.add_vline(x=0, line_color="#64748B")
+        fig_effects.update_layout(
+            margin=dict(l=10, r=10, t=10, b=10), showlegend=False, yaxis_title=None,
+            plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+        )
+        fig_effects.add_vline(x=0, line_color=CHART_REFERENCE_COLOR)
         st.plotly_chart(fig_effects, width="stretch")
 
 
 # ==========================================
 # 7. ПОДРОБНЫЙ ГРАФИК ОКУПАЕМОСТИ ПО МЕСЯЦАМ
 # ==========================================
-st.markdown("---")
 col_month = "Месяц"
 col_costs = f"Затраты накопленные ({curr_symbol})"
 col_savings = f"Экономия ({curr_symbol})"
@@ -1581,59 +1685,25 @@ for m in months:
 
 df_payback = pd.DataFrame(payback_rows)
 
-styled_payback = df_payback.style.format({
-    col_month: lambda x: f"{int(x)}",
-    col_costs: lambda x: f"{int(x):,}".replace(",", " "),
-    col_savings: lambda x: f"{int(x):,}".replace(",", " "),
-    col_effect: lambda x: f"{int(x):,}".replace(",", " ")
-}).bar(
-    subset=[col_effect],
-    align='mid',
-    vmin=-df_payback[col_effect].abs().max(),
-    vmax=df_payback[col_effect].abs().max(),
-    color=['#FF4B4B', '#00CC96']
-).hide(axis='index')
-
-custom_css = """
-<style>
-    .table-container {
-        overflow-x: auto;
-        margin: 15px 0;
-    }
-    .styled-table {
-        border-collapse: collapse;
-        font-family: sans-serif;
-        font-size: 14px;
-        width: 100%;
-    }
-    .styled-table th {
-        background-color: #f0f2f6;
-        color: #31333F;
-        text-align: left;
-        padding: 10px 14px;
-        border: 1px solid #dddddd;
-        font-weight: 600;
-    }
-    .styled-table td {
-        padding: 8px 14px;
-        border: 1px solid #dddddd;
-        text-align: left;
-    }
-    .styled-table tr:nth-child(even) {
-        background-color: #f9f9f9;
-    }
-</style>
-"""
-
-html_table = styled_payback.to_html(classes="styled-table")
-with st.expander("Окупаемость проекта по месяцам"):
-    st.markdown(f"{custom_css}<div class='table-container'>{html_table}</div>", unsafe_allow_html=True)
+monthly_effect_classes = df_payback[col_effect].map(
+    lambda effect: "skai-loss" if effect < 0 else "skai-gain"
+).to_frame()
+monthly_format = dict.fromkeys((col_costs, col_savings, col_effect), lambda amount: fmt(int(amount)))
+monthly_table = (
+    df_payback.style
+    .format(monthly_format)
+    .set_td_classes(monthly_effect_classes)
+    .set_table_attributes('class="skai-result-table skai-monthly-table"')
+    .hide(axis="index")
+    .to_html()
+)
+with payback_section.expander("Окупаемость проекта по месяцам") as monthly_section:
+    render_result_table(monthly_section, monthly_table, "Окупаемость проекта по месяцам")
 
 # ==========================================
 # 8. МЕТОДОЛОГИЯ И МАТЕМАТИЧЕСКИЙ АППАРАТ РАСЧЕТА
 # ==========================================
-st.markdown("---")
-with st.expander("Методология и математический аппарат расчетов"):
+with method_section.expander("Методология и математический аппарат расчетов"):
     st.markdown(r"""
     ### 1. Расчет базовых ежемесячных затрат автопарка (до внедрения SKAI)
     
@@ -1702,8 +1772,7 @@ with st.expander("Методология и математический апп�
 # ==========================================
 # 9. ОБОСНОВАНИЕ ПОКАЗАТЕЛЕЙ ДЛЯ РАСЧЕТА
 # ==========================================
-st.markdown("---")
-with st.expander("Обоснование показателей эффективности и источники данных"):
+with method_section.expander("Обоснование показателей эффективности и источники данных"):
     st.markdown("""
     ### Базовый мониторинг
     * <span id="just-fuel"></span>**Сокращение пробега и ГСМ (%):**

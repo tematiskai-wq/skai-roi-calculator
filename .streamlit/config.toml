@@ -1,0 +1,19 @@
+[theme]
+primaryColor = "#155AD5"
+
+[theme.light]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0F5FD"
+textColor = "#16253F"
+
+[theme.dark]
+primaryColor = "#78A9FF"
+backgroundColor = "#111A2A"
+secondaryBackgroundColor = "#1B2B44"
+textColor = "#EBF1FA"
+
+[theme.light.sidebar]
+backgroundColor = "#FFFFFF"
+
+[theme.dark.sidebar]
+backgroundColor = "#111A2A"
