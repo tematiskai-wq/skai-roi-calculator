@@ -145,6 +145,7 @@ img[data-testid="stLogo"] {
     --skai-loss-fill: light-dark(#F9DAE0, #542F3B);
     --skai-gain-fill: light-dark(#D5EFDF, #234A3B);
     --skai-risk-fill: light-dark(#FFF3CD, #493A24);
+    --skai-tile-gap: 0.85rem;
 }
 .stApp :is(h1, h2, h3, h4, h5, h6, strong, b, th, label, button, [role="tab"]) {
     font-weight: 400;
@@ -162,8 +163,11 @@ img[data-testid="stLogo"] {
 }
 [class*="st-key-skai-result-"] h3 {
     padding: 0;
-    font-size: clamp(1.1rem, 2.2vw, 1.45rem);
+    font-size: clamp(1.38rem, 2.3vw, 1.75rem);
     letter-spacing: -0.018em;
+}
+[class*="st-key-skai-result-"] h4 {
+    font-size: clamp(1.02rem, 1.45vw, 1.2rem);
 }
 [class*="st-key-skai-result-"] [data-baseweb="tab-list"] {
     border-bottom: 1px solid var(--skai-rule);
@@ -181,10 +185,10 @@ img[data-testid="stLogo"] {
     border-bottom: 1px solid var(--skai-rule);
     color: var(--skai-accent);
 }
-.skai-tiles {
+.skai-tiles, .skai-project-grids {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.85rem;
+    gap: var(--skai-tile-gap);
 }
 @container (min-width: 29rem) {
     .skai-tiles {
@@ -373,11 +377,11 @@ table.skai-result-table {
 .skai-monthly-table th:last-child {
     width: 34%;
 }
-.st-key-skai-payback-costs .skai-table-scroll {
+.st-key-skai-result-monthly .skai-table-scroll {
     max-height: 26rem;
     overflow: auto;
 }
-.st-key-skai-payback-costs .skai-monthly-table {
+.st-key-skai-result-monthly .skai-monthly-table {
     min-width: 25rem;
     overflow: visible;
 }
@@ -1303,11 +1307,12 @@ def result_tile(label, value, *, note="", anchor=None, status=None, improvement=
     )
 
 
+def tile_grid(tiles):
+    return f'<div class="skai-tiles" style="--skai-tile-columns: {len(tiles)}">{"".join(tiles)}</div>'
+
+
 def render_tiles(section, *tiles):
-    section.markdown(
-        f'<div class="skai-tiles" style="--skai-tile-columns: {len(tiles)}">{"".join(tiles)}</div>',
-        unsafe_allow_html=True,
-    )
+    section.markdown(tile_grid(tiles), unsafe_allow_html=True)
 
 
 def render_result_table(section, table, label):
@@ -1323,6 +1328,7 @@ fleet_section = result_section("fleet", "Состав парка и базовы
 video_section = result_section("video", "Оценка эффекта видеоаналитики")
 cost_section = result_section("cost", "Затраты и риск ДТП")
 payback_section = result_section("payback", "Динамика окупаемости")
+monthly_section = result_section("monthly", "Затраты и эффект по месяцам")
 method_section = result_section("method", "Методика расчёта")
 
 distribution_segments = []
@@ -1378,7 +1384,7 @@ render_tiles(
     ),
     result_tile(
         "Риск тяжёлых ДТП", f"≈ {fmt(total_loss_monthly_risk * 12)} {curr_symbol}/год",
-        note=f"Модельная частота: одно тяжёлое ДТП за {total_loss_freq_years} г.", anchor="just-totalloss",
+        note=f"Из расчёта одного тяжёлого ДТП за {total_loss_freq_years:g} г.", anchor="just-totalloss",
         status="risk" if total_loss_monthly_risk > 0 else None,
     ),
 )
@@ -1441,8 +1447,7 @@ elif modules_payload:
 
 project_section.caption("Модель расчёта · " + ("Полный TCO" if is_tco else "Прямой экономический эффект"))
 video_cost_label = "Из них на видеоаналитику" if video_name in selected_modules else "Видеоаналитика в отдельном сценарии"
-render_tiles(
-    project_section,
+investment_tiles = (
     result_tile(
         "Капитальные вложения (Стартовые инвестиции)", f"{fmt(total_capex)} {curr_symbol}", anchor="meth-capex",
         note=f"{video_cost_label}: {fmt(video_capex)} {curr_symbol}" if video_groups else "",
@@ -1452,8 +1457,7 @@ render_tiles(
         note=f"{video_cost_label}: {fmt(video_opex)} {curr_symbol}/мес" if video_groups else "",
     ),
 )
-render_tiles(
-    project_section,
+performance_tiles = (
     result_tile(
         monthly_saving_label, f"{fmt(net_monthly_benefit)} {curr_symbol}",
         note=f"До скидки: {fmt(net_before_discount)} {curr_symbol}/мес" if monthly_saving_label != "Чистая экономия в месяц" else "",
@@ -1469,6 +1473,10 @@ render_tiles(
         status=outcome_status(roi),
     ),
 )
+project_section.markdown(
+    f'<div class="skai-project-grids">{tile_grid(investment_tiles)}{tile_grid(performance_tiles)}</div>',
+    unsafe_allow_html=True,
+)
 
 comparison_tab, threshold_tab, pilot_tab = video_section.tabs(
     ["Сравнение сценариев", "Порог окупаемости", "Результаты пилота"]
@@ -1476,12 +1484,13 @@ comparison_tab, threshold_tab, pilot_tab = video_section.tabs(
 
 with comparison_tab:
     st.caption("Выберите группы ТС, стоимость и базовую эффективность в разделе «Модули».")
+    horizon_col, sensitivity_col = st.columns(2, gap="medium")
     video_horizon = scenario_widget(
-        st.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1,
+        horizon_col.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1,
         help="Период, за который складываются экономия и затраты. Этот же период используется для расчёта порога окупаемости.",
     )
     sensitivity = scenario_widget(
-        st.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5,
+        sensitivity_col.number_input, "Отклонение от базовой эффективности, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100, step=5,
         help="П. п. — процентные пункты. При базовой эффективности 70% и отклонении 20 п. п. сценарии составят 50%, 70% и 90%. Диапазон ограничен 0–100%.",
     ) / 100
 
@@ -1680,7 +1689,8 @@ cost_section.markdown("#### Риск ДТП на 100 км пробега")
 
 monthly_mileage_fleet = total_mileage_year / 12 if total_mileage_year > 0 else 1.0
 
-base_accident_damage_mode = total_tco_accident_damage_before / 12 if is_tco else total_direct_accident_damage_before / 12
+base_accident_damage_annual = total_tco_accident_damage_before if is_tco else total_direct_accident_damage_before
+base_accident_damage_mode = base_accident_damage_annual / 12
 saved_accident_damage_mode = (savings_by_cat["acc_direct"] + savings_by_cat["acc_tco"]) if is_tco else savings_by_cat["acc_direct"]
 
 risk_per_100km_before = (base_accident_damage_mode / monthly_mileage_fleet) * 100
@@ -1693,6 +1703,7 @@ render_tiles(
     cost_section,
     result_tile(
         "Стоимость риска ДТП до внедрения", f"{risk_per_100km_before:.1f} {curr_symbol} / 100 км",
+        note=f"Весь парк: {fmt(base_accident_damage_annual)} {curr_symbol}/год при пробеге {fmt(total_mileage_year)} км/год.",
         anchor="meth-risk-100km", status="risk" if risk_per_100km_before > 0 else None,
     ),
     result_tile(
@@ -1786,10 +1797,7 @@ if effect_scale > 0:
         color=["var(--skai-loss-fill)", "var(--skai-gain-fill)"],
     )
 
-chart_col, costs_col = payback_section.columns([1, 1], gap="medium")
-chart_col.markdown("#### Накопленный эффект по месяцам")
-costs_col.markdown("#### Затраты и эффект по месяцам")
-monthly_section = costs_col.container(key="skai-payback-costs")
+payback_section.markdown("#### Накопленный эффект по месяцам")
 render_result_table(monthly_section, styled_monthly.to_html(), "Окупаемость проекта по месяцам")
 monthly_section.caption("Затраты и экономия показаны нарастающим итогом. Середина шкалы эффекта — ноль.")
 
@@ -1833,7 +1841,7 @@ fig_line.update_layout(
     plot_bgcolor="rgba(0,0,0,0)",
     paper_bgcolor="rgba(0,0,0,0)",
 )
-chart_col.plotly_chart(fig_line, width="stretch")
+payback_section.plotly_chart(fig_line, width="stretch")
 
 if total_savings_by_module:
     payback_section.markdown(f"#### Чистый эффект по продуктам за {horizon} месяцев")
