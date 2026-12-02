@@ -270,9 +270,9 @@ def render_report_pdf(report):
             color=MUTED, after=8,
         ),
         report_table(
-            ["Месяц", f"Затраты, {currency}", f"Экономия, {currency}", f"Эффект, {currency}"],
-            [(month, report_number(cost), report_number(saving), effect) for month, cost, saving, effect in monthly],
-            width, [0.13, 0.29, 0.29, 0.29], number_columns=(0, 1, 2, 3), effect_column=3, compact=True,
+            ["Месяц", f"Эффект, {currency}", f"Затраты, {currency}", f"Экономия, {currency}"],
+            [(month, effect, report_number(cost), report_number(saving)) for month, cost, saving, effect in monthly],
+            width, [0.13, 0.29, 0.29, 0.29], number_columns=(0, 1, 2, 3), effect_column=1, compact=True,
         ),
     ])
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
