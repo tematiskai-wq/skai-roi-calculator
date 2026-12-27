@@ -26,6 +26,7 @@ def widget(page):
         expect(page.locator("#thirty")).to_contain_text("2 066 400 ₽")
     page.locator("#open").click()
     expect(page.locator("#send")).to_be_disabled()
+    expect(page.locator("#fallback .cta")).to_have_attribute("href", "https://skai.online/contacts/#feedback")
     page.locator("#close").click()
     page.locator("#unknownDamage").check()
     expect(page.locator("#loss")).to_have_text("—")
@@ -58,6 +59,18 @@ def widget(page):
     assert page.evaluate("events") == ["open", "start", "open", "submit", "success"]
     page.locator(".skai-feedback-close").click()
     page.wait_for_function("props.skai_roi === ''")
+    page.locator("#paybackTab").click()
+    expect(page.locator("#threshold")).to_have_text("37,2%")
+    page.locator("#check1").check()
+    page.locator("#plan").click()
+    expect(page.locator("#steps")).to_contain_text("до 20 ТС")
+    expect(page.locator("#steps")).not_to_contain_text("Причины ДТП и пробег")
+    page.locator("#request").click()
+    text = page.evaluate("props.skai_roi").replace("\xa0", " ")
+    assert all(v in text for v in ["Пилот", "40 ТС", "7 680 000", "37,2%", "+585 600", "Причины ДТП"])
+    page.locator(".skai-feedback-close").click()
+    page.wait_for_function("props.skai_roi === ''")
+    page.locator("#lossesTab").click()
     page.evaluate("""() => {
         const widget = document.querySelector("skai-calculator");
         widget.setAttribute("endpoint", "/local-test");
@@ -84,6 +97,59 @@ def widget(page):
     assert posts[0]["calculation"]["loss"] == 6888000
     assert page.evaluate("events.slice(-4)") == ["submit", "error", "submit", "success"]
     print("Widget, Bitrix24 interface and mocked HTTP form passed")
+
+
+def web_calculators(page, folder):
+    page.goto("http://127.0.0.1:8502/web/")
+    for mode in ("losses", "payback"):
+        page.locator(f"#{mode}Tab").click()
+        for width in [320, 390, 600, 785, 1024, 1440]:
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator("skai-calculator").evaluate("""host => [...host.shadowRoot.querySelectorAll(
+                'article,header,.bar-row,.controls,.value')].every(e => e.scrollWidth <= e.clientWidth+1)""")
+        with page.expect_download() as save:
+            page.locator("#pdf").click()
+        pdf = folder / f"{mode}.pdf"
+        save.value.save_as(pdf)
+        assert pdf.read_bytes().startswith(b"%PDF-")
+        assert "A4" in subprocess.check_output(["pdfinfo", pdf]).decode()
+    expect(page.locator("#goal")).to_contain_text("2 560 000 ₽")
+    for i, amount in enumerate(["−3 547 200 ₽", "+585 600 ₽", "+4 718 400 ₽"]):
+        expect(page.locator(f"#net{i}")).to_have_text(amount)
+    bars = [e.bounding_box() for e in page.locator(".scale i").all()]
+    assert abs(bars[0]["x"] + bars[0]["width"] - bars[1]["x"]) < 1
+    assert bars[1]["x"] == bars[2]["x"]
+    page.locator("#months").fill("12")
+    expect(page.locator("#net1")).to_have_text("−3 004 800 ₽")
+    expect(page.locator("#threshold")).to_have_text("83,6%")
+    page.locator("#months").fill("0")
+    expect(page.locator("#pdf")).to_be_disabled()
+    expect(page.locator("#threshold")).to_have_text("—")
+    page.locator("#months").fill("36")
+    page.locator("summary").click()
+    page.locator("#base").fill("60")
+    expect(page.locator("#net2")).to_have_text("+8 851 200 ₽")
+    page.locator("#edit").click()
+    page.locator("#fleet").fill("1000")
+    expect(page.locator("#interpretation")).to_contain_text("не покроет")
+    page.locator("#share").fill("0")
+    expect(page.locator("#threshold")).to_have_text("—")
+    expect(page.locator("#net0")).to_have_text("−192 000 000 ₽")
+    page.locator("#equipment").fill("0")
+    page.locator("#subscription").fill("0")
+    expect(page.locator("#threshold")).to_have_text("0,0%")
+    expect(page.locator("#net2")).to_have_text("0 ₽")
+    page.locator("#lossesTab").click()
+    expect(page.locator("#fleet")).to_have_value("1000")
+    page.locator("#unknownDamage").check()
+    page.locator("#next").click()
+    expect(page.locator("#plan")).to_be_disabled()
+    expect(page.locator("#events")).to_be_visible()
+    page.locator("#reset").click()
+    expect(page.locator("#threshold")).to_have_text("37,2%")
+    expect(page.locator("#net1")).to_have_text("+585 600 ₽")
+    print("Website payback, scenarios, shared inputs, layout, PDF and edge cases passed")
 
 
 def check_fonts(page):
@@ -200,6 +266,7 @@ if __name__ == "__main__":
         desktop = browser.new_page()
         desktop.set_default_timeout(15000)
         widget(desktop)
+        web_calculators(desktop, Path(temp))
         manager(desktop, Path(temp))
         mobile(browser.new_page(is_mobile=True, has_touch=True, color_scheme="dark", viewport={"width": 390, "height": 844}))
         browser.close()
