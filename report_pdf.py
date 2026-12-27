@@ -8,7 +8,7 @@ from threading import Lock
 from xml.sax.saxutils import escape
 
 from reportlab.graphics import renderPDF
-from reportlab.graphics.shapes import Drawing, Line, PolyLine, String
+from reportlab.graphics.shapes import Circle, Drawing, Line, PolyLine, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -38,7 +38,7 @@ YELLOW = colors.HexColor("#A47300")
 
 
 def report_number(value):
-    return f"{value:,.0f}".replace(",", " ")
+    return "0" if abs(value) < .5 else f"{value:,.0f}".replace(",", " ")
 
 
 def paragraph(text, *, size=9, color=INK, align=0, after=0, heading=False):
@@ -134,7 +134,7 @@ def payoff_chart(monthly, currency, width):
     left, right, bottom, top = 69, width - 18, 30, 147
     span = len(values) - 1
     points = [
-        (left + index * (right - left) / span, bottom + (value - lower) * (top - bottom) / (upper - lower))
+        (left + index * (right - left) / max(span, 1), bottom + (value - lower) * (top - bottom) / (upper - lower))
         for index, value in enumerate(values)
     ]
     zero = bottom - lower * (top - bottom) / (upper - lower)
@@ -146,9 +146,12 @@ def payoff_chart(monthly, currency, width):
         drawing.add(String(left - 8, y - 2, label, fontName=FONT_NAME, fontSize=8, fillColor=MUTED, textAnchor="end"))
     drawing.add(String(0, top + 16, currency, fontName=FONT_NAME, fontSize=8, fillColor=MUTED))
     for index in range(0, span + 1, max(1, span // 6)):
-        drawing.add(String(points[index][0], 14, str(index), fontName=FONT_NAME, fontSize=8, fillColor=MUTED, textAnchor="middle"))
+        drawing.add(String(points[index][0], 14, str(monthly[index][0]), fontName=FONT_NAME, fontSize=8, fillColor=MUTED, textAnchor="middle"))
     drawing.add(String(right, 1, "Месяц", fontName=FONT_NAME, fontSize=8, fillColor=MUTED, textAnchor="end"))
-    drawing.add(PolyLine([coordinate for point in points for coordinate in point], strokeColor=BLUE, strokeWidth=2))
+    if span:
+        drawing.add(PolyLine([coordinate for point in points for coordinate in point], strokeColor=BLUE, strokeWidth=2))
+    else:
+        drawing.add(Circle(*points[0], 3, fillColor=BLUE, strokeColor=BLUE))
     return drawing
 
 
@@ -181,14 +184,14 @@ def register_font():
         pdfmetrics.registerFont(TTFont(FONT_NAME, str(FONT_FILE)))
 
 
-def build_quick_pdf(case, cases, currency, damage, share, threshold):
-    """Single-page handout with no assumed mileage, insurance discount or accident count."""
+def build_quick_pdf(case, cases, currency, breakdown, share, threshold, damage_basis, check):
+    """Single-page handout for the current risk and fleet assumptions."""
     with PDF_LOCK:
         register_font()
-        return render_quick_pdf(case, cases, currency, damage, share, threshold)
+        return render_quick_pdf(case, cases, currency, breakdown, share, threshold, damage_basis, check)
 
 
-def render_quick_pdf(case, cases, currency, damage, share, threshold):
+def render_quick_pdf(case, cases, currency, breakdown, share, threshold, damage_basis, check):
     stream = BytesIO()
     doc = SimpleDocTemplate(stream, pagesize=A4, leftMargin=32, rightMargin=32, topMargin=60, bottomMargin=50,
                             title="SKAI — Экспресс-диагностика", author="SKAI")
@@ -201,23 +204,25 @@ def render_quick_pdf(case, cases, currency, damage, share, threshold):
 
     decision = ("Уточните стоимость решения." if not case.cost else
                 "Даже полное устранение доступного ущерба не покроет затраты за этот период." if case.threshold > 1 else
-                "В базовом сценарии затраты не покрываются. Уточните тариф и состав оснащаемой группы." if effect < 0 else
+                f"В базовом сценарии затраты не покрываются за {case.months} мес. Проверьте состав группы." if effect < 0 else
                 "В базовом сценарии затраты покрываются. Проверьте достижимость порога на пилоте.")
     story = [
         paragraph("Окупится ли видеоаналитика?", size=22, after=6),
-        paragraph(f"Экспресс-диагностика · {case.vehicles} ТС · {case.months} мес. · Только прямой ущерб", color=MUTED, after=18),
-        paragraph(f"Ущерб за 12 месяцев после выплат страховщиков — {amount(damage)}. "
+        paragraph(f"Экспресс-диагностика · {case.vehicles} ТС · {case.months} мес. · Годовая оценка потерь", color=MUTED, after=10),
+        paragraph(damage_basis, color=MUTED, size=8, after=6),
+        paragraph(f"{breakdown} "
                   f"Доля ущерба по вине водителей — {share}%. База для снижения — {amount(case.annual_exposure)} в год.",
-                  size=11, after=14),
+                  size=10, after=9),
         heading(f"Порог окупаемости — {threshold}"),
         paragraph(f"Нужно экономить {amount(case.annual_target)} в год. Это затраты за весь период, приведённые к одному году. "
                   "Порог равен отношению цели к годовым потерям по вине водителей.", after=12),
         summary_cards([
-            ("На старте", amount(case.initial), INK), ("В месяц", amount(case.monthly), INK),
+            ("База за год", amount(case.annual_exposure), INK),
+            ("Экономия за период", amount(case.annual_exposure * rate * case.months / 12), INK),
             ("Всего затрат", amount(case.cost), INK),
             ("Базовое снижение", f"{rate:.0%}", BLUE),
             ("Чистый эффект", amount(effect), RED if effect < 0 else GREEN),
-            ("Окупаемость", f"{payback:.1f} мес." if isfinite(payback) else "Не окупается", INK),
+            ("Окупаемость", f"{payback:.1f} мес.".replace(".", ",", 1) if isfinite(payback) else "Не окупается", INK),
         ], width),
         Spacer(1, 16),
         heading(f"Чистый эффект за {case.months} мес."),
@@ -225,13 +230,14 @@ def render_quick_pdf(case, cases, currency, damage, share, threshold):
                      [(label, f"{r:.0%}", case.net(r)) for label, r in cases], width,
                      [0.35, 0.18, 0.47], number_columns=(1, 2), effect_column=2),
         Spacer(1, 14),
-        paragraph(decision, size=10, after=12),
+        paragraph(decision, size=10, after=5),
+        paragraph(check, size=10, after=10),
         heading("Что проверить на аудите"),
         paragraph("Сверьте причины ДТП, страховые выплаты, пробег по группам, смету монтажа и абонплату. "
                   "Для пилота подберите ТС с сопоставимыми маршрутами, выделите контрольную группу. "
                   "Сравните ущерб на 1 млн км до и после подключения в обеих группах.", after=12),
-        paragraph("Предварительный расчёт. Проценты снижения — сценарные допущения. Суммы не включают другие модули, "
-                  "простой, скидки на страхование, дополнительные расходы и редкие тяжёлые ДТП.", color=MUTED),
+        paragraph("Сценарные допущения. Уточните пробег и стоимость простоя. Риск тяжёлых ДТП учитывайте только "
+                  "в части сверх уже учтённого ущерба. Другие модули и скидки на страхование исключены.", color=MUTED),
     ]
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
     return stream.getvalue()
@@ -298,8 +304,8 @@ def render_report_pdf(report):
         ),
         Spacer(1, 17),
         heading("Варианты оснащения видеоаналитикой"),
-        paragraph(f"Суммы в {currency}. Учитываются прямой ущерб и тариф видео. Для поэтапного варианта расходы и экономия начинаются с подключения каждой группы.", color=MUTED, after=6),
-        report_table(["Вариант", "На старте", "Все затраты", "Чистый эффект"], report["rollout"], width,
+        paragraph(f"Суммы в {currency}. Учитываются выбранные статьи потерь и затраты на видео. Для поэтапного варианта расходы и экономия начинаются с подключения каждой группы.", color=MUTED, after=6),
+        report_table(["Вариант", "Охват, ТС", "Все затраты", "Чистый эффект"], report["rollout"], width,
                      [0.34, 0.22, 0.22, 0.22], number_columns=(1, 2, 3)),
         PageBreak(),
     ])
@@ -307,8 +313,8 @@ def render_report_pdf(report):
         story.extend([
             heading("Затраты по модулям и проекту"),
             report_table(
-                ["Модуль", "Охват, ТС", f"CAPEX, {currency}", f"OPEX, {currency}/мес."],
-                report["modules"], width, [0.43, 0.15, 0.19, 0.23], number_columns=(1, 2, 3),
+                ["Модуль", "Охват, ТС", f"Затраты за {report['horizon']} мес., {currency}"],
+                report["modules"], width, [0.5, 0.17, 0.33], number_columns=(1, 2),
             ),
             Spacer(1, 17),
         ])

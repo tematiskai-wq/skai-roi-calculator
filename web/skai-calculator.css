@@ -66,6 +66,22 @@ input[type=range]::-webkit-slider-thumb {appearance:none;width:21px;height:21px;
 input[type=range]::-moz-range-thumb {width:21px;height:21px;border:0;border-radius:50%;background:var(--blue)}
 .hint {font-size:clamp(14px,1.16cqw,16px);color:var(--muted);line-height:1.4}
 #estimate {margin-top:8px}
+.adjust {margin-top:5px}
+.adjust[open] .hint, #derivation p, #severeInputs>div+div {margin-top:9px}
+.adjust .check {margin-top:14px;font-weight:600}
+.adjust .controls {font-size:20px;min-height:44px}
+.adjust .controls input {padding:8px 12px}
+.pairs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+.pairs>div {display:flex;flex-direction:column;justify-content:end}
+.pairs label {font-size:15px}
+#risks {margin-top:0}
+#calculator {gap:clamp(12px,1.1cqw,18px)}
+#derivation {border-left:2px solid #b1cefc;padding-left:12px}
+@container(max-width:370px){.pairs {grid-template-columns:1fr}}
+.adjust summary {font-size:clamp(14px,1.14cqw,16px)}
+.adjust summary::after {content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+.adjust[open] summary::after {transform:translateY(2px) rotate(225deg)}
+.adjust[open] > :is(div,p) {margin-top:10px}
 .with-icon {gap:9px}
 .with-icon svg {color:var(--link)}
 .result {background:radial-gradient(ellipse at 95% 0,#17365a80,transparent 58%),linear-gradient(124deg,#0b172c,#10243e);color:#fff}
@@ -73,9 +89,10 @@ input[type=range]::-moz-range-thumb {width:21px;height:21px;border:0;border-radi
   font-size:clamp(32px,4.45cqw,63px);font-weight:600;letter-spacing:-.04em}
 .value small {font-size:clamp(16px,1.6cqw,22px);font-weight:400;letter-spacing:0;white-space:nowrap}
 .mint {color:#6ef5b5}
-.segments {display:flex;gap:clamp(4px,.45cqw,7px);margin:3px 0}
-.segments i {height:clamp(7px,.73cqw,10px);border-radius:10px;flex:1;background:#516c93}
-.segments i:first-child {background:#35edb2}
+.loss-parts {border-block:1px solid #486280;padding:18px 0}
+.loss-parts h3 {font-size:clamp(16px,1.4cqw,20px);margin-bottom:10px}
+.loss-parts p {display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;color:#bedafd}
+.loss-parts b {color:white}
 .result p {margin-top:6px;font-size:clamp(16px,1.38cqw,19px)}
 .note {color:#a7cef5}
 .warning {color:#ffd574}
@@ -87,10 +104,12 @@ footer .with-icon {gap:12px}
 footer .with-icon svg {width:28px;height:28px}
 footer .link {flex:none}
 #edit {font-size:clamp(16px,1.5cqw,19px)}
-#pricing {justify-content:space-between}
+#pricing {justify-content:start}
+#pricing .with-icon {align-items:start;align-self:center;color:#3e5471;line-height:1.45}
+#pricing .with-icon svg {margin-top:.13em}
 #inputs.compact {display:block}
-.compact #pricing {display:grid;grid-template-columns:1.35fr 1.15fr .7fr;align-items:end;padding:20px var(--pad)}
-.compact #pricing :is(h2,.hint) {display:none}
+.compact #pricing {display:grid;grid-template-columns:minmax(180px,23%) 1fr;align-items:center;padding:20px var(--pad);gap:clamp(16px,3cqw,42px)}
+.compact #pricing h2 {display:none}
 #payback {display:grid;gap:var(--gap);margin-top:var(--gap)}
 #paybackNotice,#pdfStatus {color:#774407;background:#fff2d6;padding:12px 18px;border-radius:12px;font-size:16px}
 #target {display:grid;grid-template-columns:minmax(25%,auto) 1fr;align-items:center;
@@ -147,7 +166,6 @@ form .choice {align-items:start}
   #reset span {display:none}
   #reset {width:40px;height:40px;background:#dbeaff;border-radius:12px}
   #reset svg {width:21px;height:21px}
-  .compact #pricing {grid-template-columns:1.35fr 1.15fr .72fr}
   .breakdown {grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
 }
 @container(max-width:780px) {
@@ -170,7 +188,8 @@ form .choice {align-items:start}
   .bar-row {grid-template-columns:2.5em 1fr 7.1em;min-height:2.35em}
   #audit .cta {margin-top:6px}
   #profile {gap:10px}
-  #inputs:not(.compact) #pricing .hint {margin-top:4px}
+  #pricing .with-icon {font-size:16px}
+  .compact #pricing {grid-template-columns:minmax(0,1fr)}
 }
 @container(max-width:600px) {
   .brand {gap:9px}
@@ -184,10 +203,8 @@ form .choice {align-items:start}
   h1 {font-size:clamp(30px,8.25cqw,43px);margin:24px 0 8px}
   .subtitle {font-size:17px;margin-bottom:20px;text-wrap:balance}
   article,.compact #pricing {padding:19px}
-  .compact #pricing {grid-template-columns:1fr 1fr;gap:14px}
-  .compact #pricing > div:first-of-type {grid-column:1/-1}
-  .compact #pricing .controls {font-size:19px;padding-right:10px;gap:2px}
-  .compact #pricing input {padding-left:12px}
+  .compact #pricing {gap:14px}
+  #pricing .with-icon {font-size:15px}
   .controls {margin-top:6px}
   label {font-size:16px}
   .with-icon {align-items:start}
@@ -196,8 +213,6 @@ form .choice {align-items:start}
   .breakdown p {font-size:16px;text-wrap:balance}
   #summary,#goal {text-wrap:balance}
   #calculator .line label {text-wrap:balance}
-  .compact #pricing label {font-size:15px}
-  .compact #pricing > div {min-width:0}
   .breakdown .hint {font-size:14px}
   .result p {font-size:15px}
   .value {gap:8px}
@@ -205,7 +220,7 @@ form .choice {align-items:start}
 @container(max-width:380px) {
   .brand {gap:7px}
   .brand span {padding-left:7px}
-  .compact #pricing {grid-template-columns:minmax(0,1fr)}
+  #manual.line {display:flex;gap:0 12px}
   #views svg {display:none}
   #calculator .line {gap:6px}
   #calculator .line .choice {font-size:13px;gap:5px}

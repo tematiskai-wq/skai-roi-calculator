@@ -1,0 +1,50 @@
+{
+  "videoKit": 150000,
+  "videoMonthly": 3000,
+  "downtimeDays": 14,
+  "driverMonthly": 100000,
+  "dispatcherMonthly": 80000,
+  "reviewHours": 8,
+  "workingDays": 21.7,
+  "workingHours": 168,
+  "severeExtra": 2500000,
+  "severeKm": 10125000,
+  "groups": [
+    {
+      "name": "Магистральный тягач (Фура)", "title": "Тягачи", "qty": 20,
+      "per100": 16, "accident_cost": 1550000, "mileage": 120000,
+      "consumption": 32.0, "maintenance": 60000, "insurance_cost": 95000, "base_eff_fuel": 6.0,
+      "risk": "Усталость на трассе, дистанция, холостой ход на стоянках"
+    },
+    {
+      "name": "Самосвал / Тяжелая спецтехника", "title": "Самосвалы", "qty": 8,
+      "per100": 20, "accident_cost": 1200000, "mileage": 45000,
+      "consumption": 45.0, "maintenance": 90000, "insurance_cost": 85000, "base_eff_fuel": 9.0,
+      "risk": "Холостой ход на погрузке, маневрирование в ограниченном пространстве"
+    },
+    {
+      "name": "Легкий коммерческий транспорт / Корпоративные авто", "title": "Фургоны и лёгкие грузовики", "qty": 4,
+      "per100": 17.5, "accident_cost": 650000, "mileage": 60000,
+      "consumption": 13.0, "maintenance": 35000, "insurance_cost": 45000, "base_eff_fuel": 13.0,
+      "risk": "Городской трафик, частые остановки, отвлечение внимания"
+    },
+    {
+      "name": "Среднетоннажные грузовики", "title": "Среднетоннажные грузовики", "qty": 4,
+      "per100": 12, "accident_cost": 950000, "mileage": 70000,
+      "consumption": 22.0, "maintenance": 50000, "insurance_cost": 65000, "base_eff_fuel": 8.0,
+      "risk": "Доставка в городе, перестроения и движение задним ходом"
+    },
+    {
+      "name": "Автобусы", "title": "Автобусы", "qty": 2,
+      "per100": 10, "accident_cost": 1100000, "mileage": 70000,
+      "consumption": 28.0, "maintenance": 80000, "insurance_cost": 80000, "base_eff_fuel": 7.0,
+      "risk": "Остановки на маршруте, резкое торможение и слепые зоны"
+    },
+    {
+      "name": "Легковые ТС", "title": "Легковые ТС", "qty": 2,
+      "per100": 8, "accident_cost": 350000, "mileage": 30000,
+      "consumption": 9.0, "maintenance": 25000, "insurance_cost": 35000, "base_eff_fuel": 10.0,
+      "risk": "Нарушение скорости, отвлечение внимания и парковка"
+    }
+  ]
+}

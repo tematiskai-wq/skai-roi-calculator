@@ -1,6 +1,7 @@
 """Package the same sources for WordPress, static hosting and an offline demo."""
 import argparse
 import base64
+import json
 import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -15,13 +16,21 @@ def data_url(path, media):
 
 def package(output, fonts):
     output.mkdir(parents=True, exist_ok=True)
+    js, css, logo = (ROOT / name for name in ASSETS)
+    model = json.loads((ROOT / "web/model.json").read_text(encoding="utf-8"))
+    # Ship a self-contained script. The development server reads the same file as Streamlit.
+    source = js.read_text(encoding="utf-8").replace(
+        'await loadModel()', json.dumps(model, ensure_ascii=False).replace("<", "\\u003c"), 1
+    )
     with ZipFile(output / "SKAI-WordPress.zip", "w", ZIP_DEFLATED) as wp:
         wp.write(ROOT / "wordpress/skai-calculators.php", "skai-calculators/skai-calculators.php")
-        for path in ASSETS:
+        wp.writestr("skai-calculators/" + ASSETS[0], source)
+        for path in ASSETS[1:]:
             wp.write(ROOT / path, f"skai-calculators/{path}")
 
     with ZipFile(output / "SKAI-web.zip", "w", ZIP_DEFLATED) as static:
-        for path in (*ASSETS, "web/index.html", "web/README.md"):
+        static.writestr(ASSETS[0], source)
+        for path in (*ASSETS[1:], "web/index.html", "web/README.md"):
             static.write(ROOT / path, path)
 
     html = (ROOT / "web/index.html").read_text(encoding="utf-8")
@@ -32,8 +41,6 @@ def package(output, fonts):
             html = re.sub(r'https://[^"]+/' + re.escape(filename), data_url(fonts / filename, "font/woff2"), html)
     else:
         html = re.sub(r"@font-face\s*{[^}]*}", "", html)
-    js, css, logo = (ROOT / name for name in ASSETS)
-    source = js.read_text(encoding="utf-8")
     inline = (f'<script data-css="{data_url(css, "text/css;charset=utf-8")}" '
               f'data-logo="{data_url(logo, "image/svg+xml")}">{source}</script>')
     html = html.replace('  <script defer src="./skai-calculator.js"></script>', "")

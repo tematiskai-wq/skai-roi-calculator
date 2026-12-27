@@ -1,5 +1,5 @@
-// Standalone SKAI calculators. All amounts are in RUB, direct damage only.
-(() => {
+// Standalone SKAI calculators. All amounts are in RUB.
+(async () => {
   if (customElements.get("skai-calculator")) return;
   const script = document.currentScript;
   const asset = path => {
@@ -15,35 +15,95 @@
   const percent = n => n == null ? "—" : n > 0 && n < .05 ? "<0,1%" :
     n > 100 && n < 100.05 ? ">100%" : n.toLocaleString("ru-RU", {minimumFractionDigits:1, maximumFractionDigits:1}) + "%";
   const checks = ["Ущерб после страховых выплат", "Причины ДТП и пробег по группам", "Тариф и стоимость монтажа"];
+  async function loadModel() {
+    const response = await fetch(asset("model.json"));
+    if (!response.ok) throw new Error("SKAI model unavailable");
+    return response.json();
+  }
+  const model = await loadModel();
+  if (customElements.get("skai-calculator")) return;
+  const {videoKit, videoMonthly, groups} = model;
+  const initialMix = groups.map(g => g.qty);
+  const sum = values => values.reduce((total, x) => total + x, 0);
+  const decimal = value => value == null ? "—" : value.toLocaleString("ru-RU", {maximumFractionDigits:3});
+  const defaultIndirect = Math.round(model.downtimeDays * model.driverMonthly / model.workingDays
+    + model.reviewHours * model.dispatcherMonthly / model.workingHours);
+
+  function resizeFleet(weights, count) {
+    const total = sum(weights);
+    if (!total) return resizeFleet(initialMix, count);
+    // Integer remainders avoid floating point tie-breaks when group proportions match.
+    const parts = weights.map((qty, index) => {
+      const product = BigInt(qty) * BigInt(count);
+      return {index, qty:Number(product / BigInt(total)), rest:Number(product % BigInt(total))};
+    });
+    const remaining = count - sum(parts.map(p => p.qty));
+    [...parts].sort((a,b) => b.rest - a.rest).slice(0, remaining).forEach(p => p.qty++);
+    return parts.map(p => p.qty);
+  }
+
+  function fleetEstimate(mix) {
+    const counts = groups.map((g,i) => mix[i] * g.per100 / 100);
+    return {
+      events:sum(counts),
+      direct:Math.round(sum(groups.map((g,i) => counts[i] * g.accident_cost))),
+      distance:sum(groups.map((g,i) => mix[i] * g.mileage))
+    };
+  }
 
   // Matches VideoCase and scenarios in economics.py. Missing figures never become zero.
-  function calculate({vehicles, damage, accidents, average, estimated, share, assumption,
-                      equipment, subscription, months, base, spread, example}) {
-    if (estimated) damage = accidents === 0 ? 0 :
+  function calculate({vehicles, mix, damage, damageMode, unitDamage, accidents, average, share, assumption,
+                      months, base, spread, useIndirect, indirectUnit, actualEvents, invalidCount, useSevere, severeExtra, severeKm}) {
+    const estimate = fleetEstimate(mix);
+    if (damageMode === "fleet") {
+      damage = vehicles === null || invalidCount ? null : actualEvents === null ? estimate.direct :
+        Math.round(estimate.direct * actualEvents / estimate.events);
+      unitDamage = vehicles ? damage / vehicles : null;
+    }
+    if (damageMode === "unit") damage = vehicles !== null && unitDamage !== null ? vehicles * unitDamage : null;
+    if (damageMode === "accidents") damage = accidents === 0 ? 0 :
       accidents !== null && average !== null ? accidents * average : null;
     if (!Number.isSafeInteger(damage) || damage > 1e14) damage = null;
-    const loss = [vehicles, damage, share].includes(null) ? null : damage * share / 100;
-    const annual = {vehicles, damage, accidents, average, estimated, share, assumption, example,
+    const count = invalidCount ? null : damageMode === "accidents" ? accidents : actualEvents ?? (vehicles ? estimate.events : null);
+    const distance = vehicles ? estimate.distance : null;
+    const indirect = !useIndirect || count === 0 ? 0 :
+      count === null || indirectUnit === null ? null : count * indirectUnit;
+    const severe = !useSevere ? 0 : !severeKm || severeExtra === null || distance === null ?
+      null : distance / severeKm * severeExtra;
+    const combined = invalidCount || [damage, indirect, severe, vehicles].includes(null) ? null : damage + indirect + severe;
+    const loss = combined === null || share === null ? null : combined * share / 100;
+    const annual = {vehicles, mix:groups.map((g,i) => ({type:g.title, count:mix[i]})),
+      damage, damageMode, unitDamage, accidents, average, share, assumption, count, distance,
+      estimatedCount:damageMode !== "accidents" && actualEvents === null,
+      useIndirect, indirectUnit, indirect, useSevere, severeExtra, severeKm, severe, combined,
+      estimated: damageMode !== "total", example: damageMode === "fleet",
       loss, saving10: loss === null ? null : loss * .1, saving30: loss === null ? null : loss * .3,
       currency:"RUB", periodMonths:12};
-    const valid = ![vehicles, equipment, subscription, months].includes(null);
-    const initial = valid ? vehicles * equipment : null;
-    const monthly = valid ? vehicles * subscription : null;
-    const total = valid && Number.isSafeInteger(initial + monthly * months) ? initial + monthly * months : null;
+    const total = vehicles === null || months === null ? null : vehicles * (videoKit + videoMonthly * months);
     const target = total === null ? null : total * 12 / months;
-    const threshold = target === null || loss === null ? null : !target ? 0 : loss ? target / loss * 100 : null;
+    const threshold = target === null || !loss ? null : target / loss * 100;
+    const requiredDamage = months && share && base ?
+      Math.ceil((videoKit + videoMonthly * months) * 12 * 10000 / (months * share * base)) : null;
     const rates = [Math.max(0, base - spread), base, Math.min(100, base + spread)];
     const scenarios = rates.map(rate => ({
       rate, net: total === null || loss === null ? null : (loss * rate / 100 * months / 12) - total
     }));
-    return {...annual, equipment, subscription, months, initial, monthly, total, target, threshold, base, spread, scenarios};
+    return {...annual, months, total, target, threshold, requiredDamage, base, spread, scenarios};
   }
+
+  function damageBasis(c) {
+    if (c.damageMode === "fleet" || c.damageMode === "unit") return (c.example ? "Пример" : "Оценка") + " · " + money(c.unitDamage) + " на ТС в год";
+    if (c.damageMode === "accidents") return (c.accidents ?? "—") + " ДТП" + (c.accidents === 0 ? "" : " × " + money(c.average));
+    return "Сумма за весь парк";
+  }
+
+  const mixLabel = c => c.mix.filter(g => g.count).map(g => g.type + " " + g.count).join(" · ");
+  const breakdown = c => `Прямой ущерб ${money(c.damage)} · Косвенный ${money(c.indirect)} · Риск тяжёлых ДТП ${money(c.severe)}`;
 
   function conclusion(c) {
     if (c.loss === null) return "Уточните данные за год, чтобы рассчитать порог окупаемости.";
-    if (c.total === null) return "Проверьте срок и расходы на одно ТС.";
-    if (!c.total) return "Затраты равны нулю. Проверьте стоимость оборудования и подписки.";
-    if (!c.loss) return "При нулевых потерях снижение прямого ущерба не покроет затраты.";
+    if (c.total === null) return "Укажите срок расчёта от 1 до 120 месяцев.";
+    if (!c.loss) return "При нулевых потерях экономия от предотвращения ДТП не покроет затраты.";
     if (c.threshold > 100) return "Даже полное устранение этих потерь не покроет затраты за выбранный срок.";
     if (c.scenarios[1].net < -.005) return `При снижении потерь на ${c.base}% затраты не окупятся за ${c.months} мес. Необходимое снижение — ${percent(c.threshold)}.`;
     return `Чтобы покрыть затраты за ${c.months} мес., нужно снизить потери по вине водителей на ${percent(c.threshold)}.`;
@@ -90,21 +150,63 @@
             <button id="reset" class="link" title="Вернуть исходный пример" aria-label="Сбросить расчёт">${icon("reset")} <span>Сбросить</span></button></div>
           <div>
             <label for="fleet">ТС в расчёте</label>
-            <div class="controls"><input id="fleet" inputmode="numeric" value="40" maxlength="9">
+            <div class="controls"><input id="fleet" inputmode="numeric" value="${sum(initialMix)}" maxlength="9">
               <button id="minus" aria-label="Убрать одно ТС">−</button>
               <button id="plus" aria-label="Добавить одно ТС">+</button>
             </div>
+            <details id="mix" class="adjust">
+              <summary class="link"><span id="mixLabel"></span></summary>
+              <p class="hint">Задайте число ТС в каждой группе. Если изменить общее количество, сохраним пропорции с округлением до целых ТС.</p>
+              <div class="pairs">${groups.map((g,i)=>field("qty"+i,g.title,g.qty,"",9)).join("")}</div>
+              <p class="hint" id="km"></p>
+            </details>
           </div>
           <div>
-            <div class="line"><label for="damage">Ущерб от ДТП за вычетом страховки</label>
+            <div class="line"><label for="damage">Прямой ущерб после страховки</label>
               <label class="choice"><input type="checkbox" id="unknownDamage">Не знаю</label></div>
-            <div id="exact" class="controls"><input id="damage" value="9 840 000" inputmode="numeric" maxlength="19">₽</div>
+            <div id="exact">
+              <div class="controls"><input id="damage" inputmode="numeric" maxlength="19" aria-describedby="damageSource">₽</div>
+              <div id="damageSource">
+                <details id="unitDetails" class="adjust">
+                  <summary class="link"><span id="unitLabel"></span></summary>
+                  ${field("unitDamage","Средний прямой ущерб на ТС за год","","₽",15)}
+                  <button class="link" id="fromMix" hidden>Вернуть оценку по группам</button>
+                  <p class="hint">Пример расчёта по группам. Число ТС умножаем на частоту ДТП и средний ущерб за ДТП после страховых выплат.</p>
+                  <div class="hint" id="derivation"></div>
+                  <p class="hint">Введите свою оценку на ТС или сумму за весь парк выше.</p>
+                </details>
+                <div id="manual" class="line" hidden>
+                  <span class="hint">Сумма за весь парк</span>
+                  <button class="link" id="autoDamage">${icon("reset")} Считать по ТС</button>
+                </div>
+              </div>
+            </div>
             <div id="estimate" hidden>
               <p class="hint">Оцените ущерб по числу ДТП и средним расходам после выплат. Если данных нет, оставьте поля пустыми.</p>
               <div class="controls"><input aria-label="Число ДТП" id="events" placeholder="Число ДТП" inputmode="numeric" maxlength="8"></div>
               <div class="controls"><input aria-label="Средний ущерб" id="average" placeholder="Средний ущерб" inputmode="numeric" maxlength="15">₽</div>
             </div>
           </div>
+          <details id="risks" class="adjust">
+            <summary class="link">Косвенный ущерб и тяжёлые ДТП</summary>
+            <div id="countEdit">
+              ${field("actualEvents", "Число ДТП за год, если известно","","",8)}
+              <p class="hint">Уточняет оценку по группам и косвенный ущерб. Введённую вручную сумму за парк или на одно ТС сохраняем.</p>
+            </div>
+            <label class="check"><input type="checkbox" id="useIndirect" checked>Простой и разбор ДТП</label>
+            <div id="indirectInputs">
+              ${field("indirectUnit", "Косвенный ущерб на одно ДТП",number.format(defaultIndirect),"₽",15)}
+              <p id="indirectNote" class="hint"></p>
+              <p class="hint">В примере учтены ${model.downtimeDays} рабочих дней простоя по стоимости времени водителя и ${model.reviewHours} часов на разбор ДТП.</p>
+            </div>
+            <label class="check"><input type="checkbox" id="useSevere" checked>Риск тяжёлых ДТП</label>
+            <div id="severeInputs">
+              ${field("severeExtra","Дополнительный ущерб за случай",number.format(model.severeExtra),"₽",15)}
+              ${field("severeKm","Пробег на одно тяжёлое ДТП",number.format(model.severeKm),"км",15)}
+              <p class="hint" id="severeNote"></p>
+            </div>
+            <p class="hint">Указывайте только суммы сверх уже учтённых убытков. Отключите статьи, если они уже вошли в ваши данные.</p>
+          </details>
           <div>
             <div class="line"><label for="share">Доля ущерба по вине водителей</label>
               <label class="choice"><input type="checkbox" id="unknownShare">Не знаю</label></div>
@@ -115,11 +217,16 @@
         </article>
         <article class="result" id="losses">
           <div>
-            <h2>Потери по вине водителей</h2>
+            <h2>Оценка потерь по вине водителей</h2>
             <div class="value" aria-live="polite"><span id="loss"></span> <small>в год</small></div>
             <p class="note" id="perCar"></p>
           </div>
-          <div class="segments" aria-hidden="true">${"<i></i>".repeat(10)}</div>
+          <div class="loss-parts">
+            <h3>Потери парка до учёта вины</h3>
+            <p>Прямой ущерб <b id="directValue"></b></p>
+            <p>Косвенный ущерб <b id="indirectValue"></b></p>
+            <p>Риск тяжёлых ДТП <b id="severeValue"></b></p>
+          </div>
           <div>
             <h3>Если снизить эти потери на 10%</h3>
             <div class="value mint"><span id="ten"></span> <small>в год</small></div>
@@ -130,11 +237,9 @@
           <button class="cta" id="open">Запросить аудит автопарка ${icon("arrow")}</button>
         </article>
         <article id="pricing" hidden>
-          <h2>Условия внедрения</h2>
-          ${field("equipment","Оборудование и монтаж на ТС","120 000","₽")}
-          ${field("subscription","В месяц на ТС","2 000","₽")}
+          <h2>Условия окупаемости</h2>
           ${field("months","Срок расчёта","36","мес.",3)}
-          <p class="hint with-icon">${icon("info")} Тарифы приведены для примера. Укажите свои условия.</p>
+          <p class="with-icon">${icon("info")} <span id="damageCheck"></span></p>
         </article>
       </div>
       <div id="payback" hidden>
@@ -155,9 +260,9 @@
               <summary class="link">${icon("sliders")} Изменить сценарии</summary>
               <div class="bounds">
                 <label for="base">Базовое снижение <output id="baseLabel"></output></label>
-                <input type="range" id="base" min="1" max="99" value="40">
+                <input type="range" id="base" min="0" max="100" value="40">
                 <label for="spread">Отклонение от базы <output id="spreadLabel"></output></label>
-                <input type="range" id="spread" min="1" max="50" value="20">
+                <input type="range" id="spread" min="0" max="100" value="20">
               </div>
             </details>
           </article>
@@ -231,21 +336,19 @@
       </div>`;
     const intro = modal.querySelector("p");
     const detail = [
-      pilot ? "Пилот видеоаналитики" : "Аудит автопарка за 12 мес.", calculation.example ? "Пример" : "",
+      pilot ? "Пилот видеоаналитики" : "Аудит автопарка за 12 мес.",
       (calculation.vehicles ?? "—") + " ТС",
-      "ущерб " + money(calculation.damage) + (calculation.estimated ? " (оценка)" : ""),
-      calculation.estimated ? (calculation.accidents ?? "—") + " ДТП × " + money(calculation.average) : "",
+      mixLabel(calculation), damageBasis(calculation), breakdown(calculation),
+      (calculation.estimatedCount ? "оценка " : "") + decimal(calculation.count) + " ДТП, " + decimal(calculation.distance) + " км",
       "доля " + (calculation.share ?? "—") + "%" + (calculation.assumption ? " (гипотеза)" : ""),
       "потери " + money(calculation.loss), "экономия до затрат при 10% " + money(calculation.saving10),
       "при 30% " + money(calculation.saving30),
-      pilot ? (calculation.months ?? "—") + " мес., на ТС " + money(calculation.equipment)
-        + " и " + money(calculation.subscription) + "/мес., всего " + money(calculation.total)
-        + ", порог " + percent(calculation.threshold) : "",
+      pilot ? calculation.months + " мес., порог " + percent(calculation.threshold) : "",
       pilot ? calculation.scenarios.map(s => s.rate + "% → " + signed(s.net)).join(", ") : "",
       pilot && calculation.checked.length ? "Проверено: " + calculation.checked.join(", ") : ""
     ].filter(Boolean).join(" · ");
     intro.textContent = calculation.loss === null ? "Уточним исходные данные на аудите." :
-      calculation.vehicles + " ТС · " + money(calculation.loss) + " потерь в год"
+      (calculation.example ? "Пример · " : "") + calculation.vehicles + " ТС · " + money(calculation.loss) + " потерь в год"
       + (pilot ? " · порог " + percent(calculation.threshold) : "");
     active = {track, populate() {
       if (!crm) return;
@@ -297,7 +400,13 @@
   function renderPayback(root, c) {
     const el = id => root.getElementById(id);
     const text = (id, value) => { el(id).textContent = value; };
-    text("summary", `${c.example ? "Пример · " : ""}${c.vehicles ?? "—"} ТС · Ущерб за год ${money(c.damage)}, по вине водителей ${c.share ?? "—"}%`);
+    const source = c.example ? "Пример · " : c.estimated ? "Оценка · " : "";
+    text("summary", `${source}${c.vehicles ?? "—"} ТС · Потери за год ${money(c.combined)} · Доля вины ${c.share ?? "—"}%${c.assumption ? " (оценка)" : ""}`);
+    const actual = c.vehicles && c.combined !== null ? money(c.combined / c.vehicles) : "—";
+    text("damageCheck", !c.months || c.share === null ? "Уточните срок расчёта и долю ущерба по вине водителей." :
+      !c.requiredDamage ? "При нулевой доле вины или нулевом снижении потерь экономии от предотвращения ДТП нет." :
+      `При снижении на ${c.base}% внедрение окупится, если потери до учёта вины составляют от ${money(c.requiredDamage)} на ТС в год. В расчёте — ${actual}.`);
+    text("context", breakdown(c) + ". Суммы за год до учёта вины.");
     text("threshold", percent(c.threshold));
     el("threshold").classList.toggle("long", el("threshold").textContent.length > 7);
     el("threshold").classList.toggle("warning", !c.total || !c.loss || c.threshold > c.base);
@@ -361,15 +470,14 @@
     line("Видеоаналитика",140,46,15,ink,true);
     line(new Date().toLocaleDateString("ru-RU"),584,46,12,muted,false,170,"right");
     line(roi ? "Окупится ли видеоаналитика?" : "Потери автопарка от ДТП",36,96,29,ink,true);
-    line(`${c.example ? "Пример · " : ""}${c.vehicles} ТС · Только прямой ущерб за 12 месяцев после страховых выплат`,
-      36,121,13,muted);
+    wrap(`${c.example ? "Пример · " : ""}${c.vehicles} ТС · ${mixLabel(c)}`,36,113,548,11,muted);
     box(36,140,548,123,ink,18);
     line(roi ? "Порог окупаемости" : "Потери по вине водителей",56,167,16,"#ffffff",true);
     line(roi ? percent(c.threshold) : money(c.loss) + " в год",56,208,37,
       roi && (c.threshold > c.base || !c.loss || !c.total) ? "#ffd574" : "#71f7b7",true,502);
     line(roi ? `Необходимая экономия — ${money(c.target)} в год` : `На одно ТС — ${money(c.loss/c.vehicles)} в год`,56,240,15,"#a7d6ff",true,502);
     const rows = [
-      [c.estimated ? "Расчётный ущерб" : "Ущерб за год",money(c.damage)],
+      ["Потери до учёта вины",money(c.combined)],
       [c.assumption ? "Доля вины (гипотеза)" : "Доля вины водителей",c.share + "%"],
       [roi ? "Общие затраты" : "Потери в месяц",money(roi ? c.total : c.loss/12)]
     ];
@@ -379,14 +487,12 @@
       line(heading,x+12,301,12,muted,false,151);
       line(amount,x+12,329,18,ink,true,151);
     });
-    let y = 369;
-    if (c.estimated) {
-      line(`Оценка ущерба — ${c.accidents} ДТП${c.accidents ? " × " + money(c.average) : ""}`,36,y,11,muted);
-      y += 17;
-    }
+    line(breakdown(c),36,365,11,muted);
+    line(damageBasis(c) + " · " + (c.estimatedCount ? "Оценка " : "") + decimal(c.count) + " ДТП · Пробег " + decimal(c.distance) + " км",36,381,11,muted);
+    let y = 399;
     if (roi) {
-      line(`На одно ТС — ${money(c.equipment)} с монтажом и ${money(c.subscription)} в месяц. Срок — ${c.months} мес.`,36,y,12,muted);
-      line(`Потери по вине водителей — ${money(c.loss)} в год. Старт — ${money(c.initial)}, в месяц — ${money(c.monthly)}.`,36,y+17,12,muted);
+      line(`Потери по вине водителей — ${money(c.loss)} в год. Срок расчёта — ${c.months} мес.`,36,y,12,muted);
+      if (c.requiredDamage) line(`При снижении на ${c.base}% нужны потери до учёта вины от ${money(c.requiredDamage)} на ТС в год.`,36,y+17,12,muted);
       line(`Чистый эффект за ${c.months} мес.`,36,y+47,20,ink,true);
       const {zero,widths} = bars(c.scenarios);
       const origin = 102 + 294 * zero;
@@ -413,10 +519,10 @@
         line(`Снижение потерь на ${rate}%`,52,top+34,15,ink,true,210);
         line(money(c["saving"+rate]) + " в год",567,top+34,19,"#00794d",true,294,"right");
       }
-      wrap("Ущерб после страховых выплат умножаем на долю ущерба по вине водителей. Экономия — это доля этих потерь, которую удастся предотвратить.",36,y+202,548,13,muted);
+      wrap("К прямому ущербу после страховки прибавляем выбранные дополнительные потери. К сумме применяем долю вины водителей. Риск тяжёлых ДТП — оценка сверх уже учтённых потерь.",36,y+202,548,13,muted);
       line("Что проверить на аудите",36,y+266,20,ink,true);
       checks.forEach((s,i) => line((i+1) + ". " + s,36,y+294+i*24,14));
-      wrap("Сравните группы ТС по ущербу на 1 млн км и выберите сопоставимые маршруты для пилота. Уточните затраты на внедрение перед оценкой окупаемости.",36,y+386,548,13,muted);
+      wrap("Сравните группы ТС по ущербу на 1 млн км. Подберите сопоставимые маршруты для пилота и проверьте затраты на внедрение.",36,y+368,548,13,muted);
     }
     box(36,811,548,1,"#d4e4f7");
     line("Сценарии для оценки. Результат не гарантирован.",36,839,11,muted);
@@ -483,7 +589,8 @@
       image.src = logo;
       const form = root.querySelector("form");
       const dialog = el("lead");
-      let payback = false, expanded = false, started = false, example = true, snapshot;
+      let payback = false, expanded = false, started = false, manualDamage = false, shareEdited = false, snapshot;
+      let customUnit = false, weights = initialMix, mix = initialMix;
       const track = step => this.dispatchEvent(new CustomEvent("skai:conversion", {
         detail:{step, view:payback ? "payback" : "losses"}, bubbles:true, composed:true
       }));
@@ -495,49 +602,108 @@
         return valid ? Number(raw) : null;
       };
       const update = event => {
-        if (event && el("calculator").contains(event.target)) example = false;
+        const input = event?.target;
+        if (input === el("damage")) manualDamage = true;
+        if (input === el("unitDamage")) customUnit = true;
+        if (el("mix").contains(input)) {
+          mix = groups.map((_,i) => read("qty"+i, 999999999));
+          el("fleet").value = mix.includes(null) ? "" : sum(mix);
+          if (!mix.includes(null) && sum(mix)) weights = mix;
+        }
+        const vehicles = read("fleet", 999999999, 1);
+        if (vehicles && (mix.includes(null) || vehicles !== sum(mix))) {
+          mix = resizeFleet(weights, vehicles);
+          mix.forEach((v,i) => { el("qty"+i).value = v; el("qty"+i).removeAttribute("aria-invalid"); });
+        }
+        text("mixLabel", "Состав парка · " + mix.filter(Boolean).length + " из " + groups.length + " групп");
+        if (input === el("range") || input === el("share")) shareEdited = true;
         if (event && !started) {
           started = true;
           track("start");
         }
-        const estimated = el("unknownDamage").checked;
-        const assumption = el("unknownShare").checked;
-        el("exact").hidden = estimated;
-        el("estimate").hidden = !estimated;
-        if (event?.target === el("range")) el("share").value = el("range").value;
+        const byEvents = el("unknownDamage").checked;
+        const damageMode = byEvents ? "accidents" : manualDamage ? "total" : customUnit ? "unit" : "fleet";
+        const assumption = el("unknownShare").checked || !shareEdited;
+        el("exact").hidden = byEvents;
+        el("estimate").hidden = !byEvents;
+        el("unitDetails").hidden = manualDamage;
+        el("manual").hidden = !manualDamage;
+        el("fromMix").hidden = !customUnit;
+        const useIndirect = el("useIndirect").checked, useSevere = el("useSevere").checked;
+        el("indirectInputs").hidden = !useIndirect;
+        el("severeInputs").hidden = !useSevere;
+        el("countEdit").hidden = byEvents;
+        const stated = !byEvents && el("actualEvents").value.trim() !== "";
+        const actualEvents = stated ? read("actualEvents", 99999999) : null;
+        if (!stated) el("actualEvents").removeAttribute("aria-invalid");
+        if (input === el("range")) el("share").value = el("range").value;
         const share = read("share", 100);
         if (share !== null) el("range").value = share;
-        const accidents = estimated ? read("events", 99999999) : null;
-        const average = estimated && accidents !== 0 ? read("average", 1e12) : null;
+        const accidents = byEvents ? read("events", 99999999) : null;
+        const average = byEvents && accidents !== 0 ? read("average", 1e12) : null;
         el("average").disabled = accidents === 0;
-        if (estimated && !el("events").value) el("events").removeAttribute("aria-invalid");
-        if (estimated && !el("average").value) el("average").removeAttribute("aria-invalid");
+        if (byEvents && !el("events").value) el("events").removeAttribute("aria-invalid");
+        if (byEvents && (!el("average").value || accidents === 0)) el("average").removeAttribute("aria-invalid");
+        const invalidCount = stated && actualEvents === null;
         const c = calculate({
-          vehicles:read("fleet", 999999999, 1), damage:estimated ? null : read("damage", 1e14),
-          accidents, average, estimated, share, assumption, example,
-          equipment:read("equipment", 1e9), subscription:read("subscription", 1e8), months:read("months",120,1),
+          vehicles, mix, damageMode, invalidCount,
+          damage:damageMode === "total" ? read("damage", 1e14) : null,
+          unitDamage:damageMode === "unit" ? read("unitDamage", 1e12) : null,
+          useIndirect, actualEvents, indirectUnit:useIndirect ? read("indirectUnit",1e12) : null,
+          useSevere, severeExtra:useSevere ? read("severeExtra",1e12) : null, severeKm:useSevere ? read("severeKm",1e12,1) : null,
+          accidents, average, share, assumption, months:read("months",120,1),
           base:Number(el("base").value), spread:Number(el("spread").value)
         });
+        if (damageMode === "fleet") {
+          el("unitDamage").value = c.unitDamage === null ? "" : number.format(c.unitDamage);
+          el("unitDamage").removeAttribute("aria-invalid");
+        }
+        if (damageMode === "fleet" || damageMode === "unit") {
+          el("damage").value = c.damage === null ? "" : number.format(c.damage);
+          el("damage").removeAttribute("aria-invalid");
+          text("unitLabel", damageBasis(c));
+        }
+        text("km", "Оценка годового пробега — " + decimal(c.distance) + " км.");
+        const expected = fleetEstimate(mix).events;
+        const scale = expected && actualEvents !== null ? actualEvents / expected : 1;
+        el("derivation").replaceChildren(...groups.flatMap((g,i) => {
+          if (!mix[i]) return [];
+          const part = document.createElement("p");
+          const events = mix[i] * g.per100 / 100 * scale;
+          const frequency = stated ? decimal(events) + " ДТП" : mix[i] + " × " + decimal(g.per100 / 100);
+          part.textContent = `${g.title} · ${decimal(g.mileage)} км на ТС · ${frequency} × ${money(g.accident_cost)} = ${money(events * g.accident_cost)}`;
+          return [part];
+        }));
+        text("indirectNote", (c.estimatedCount ? "По составу парка ожидается " : "Указано ") + decimal(c.count) + " ДТП за год.");
+        text("severeNote", "Оценку считаем по годовому пробегу парка — " + decimal(c.distance) + " км.");
+        text("directValue", money(c.damage));
+        text("indirectValue", useIndirect ? money(c.indirect) : "Выключен");
+        text("severeValue", useSevere ? money(c.severe) : "Выключен");
         snapshot = {...c, view:payback ? "payback" : "losses", checked:checks.filter((_,i)=>el("check"+i).checked)};
         for (const range of root.querySelectorAll("input[type=range]")) {
           const fill = (range.value - range.min) / (range.max - range.min);
           range.style.setProperty("--progress", fill * 100 + "%");
         }
-        text("assumption", assumption ? "Доля — гипотеза. Меняйте её ползунком и проверьте по реестру ДТП." :
-          example ? "Это пример. Введите данные своего парка." : "Учитываем только прямой ущерб после страховых выплат.");
+        text("assumption", el("unknownShare").checked ? "Доля — гипотеза. Меняйте её ползунком и проверьте по реестру ДТП." :
+          c.example ? "Сценарий для примера. Замените данные своими." :
+          assumption ? "Доля вины приведена для примера. Уточните её по суммам ущерба." :
+          "Сверьте допущения по косвенным потерям и тяжёлым ДТП.");
         text("loss", money(c.loss));
         text("perCar", c.loss === null ? "" : money(c.loss / c.vehicles) + " на одно ТС");
         text("ten", money(c.saving10));
         text("thirty", c.saving30 === null ? "" : "При снижении на 30% — " + money(c.saving30) + " в год");
-        const warning = c.vehicles === null ? "Укажите хотя бы одно ТС." :
+        const warning = invalidCount ? "Укажите целое число ДТП за год или оставьте поле пустым." :
+          c.vehicles === null ? "Укажите хотя бы одно ТС." :
           share === null ? "Укажите долю от 0 до 100%." :
-          c.damage === null ? "Нужна сумма ущерба за год. Если данных нет, уточним её на аудите." :
-          [estimated ? "Расчётный ущерб — " + money(c.damage) + "." : "",
-           assumption ? "Допущение о доле — " + share + "%." : ""].filter(Boolean).join(" ");
+          c.damage === null && damageMode === "unit" && c.unitDamage === null ? "Укажите годовой ущерб на одно ТС." :
+          c.damage === null ? "Проверьте ущерб за год. Если данных нет, уточним их на аудите." :
+          c.indirect === null ? "Проверьте число ДТП и косвенный ущерб." :
+          c.severe === null ? "Проверьте дополнительный ущерб и пробег на одно тяжёлое ДТП." :
+          [byEvents ? "Расчётный ущерб — " + money(c.damage) + "." : "",
+           el("unknownShare").checked ? "Допущение о доле — " + share + "%." : ""].filter(Boolean).join(" ");
         text("warning", warning);
         el("warning").hidden = !warning;
-        const notice = c.loss === null ? warning : c.months === null ? "Укажите срок от 1 до 120 месяцев." :
-          c.total === null ? "Проверьте тариф. Укажите целые суммы в рублях без знака минус." : warning;
+        const notice = c.loss === null ? warning : c.months === null ? "Укажите срок от 1 до 120 месяцев." : "";
         text("paybackNotice", notice);
         el("paybackNotice").hidden = !notice;
         el("pdf").disabled = c.loss === null || (payback && c.total === null);
@@ -559,9 +725,7 @@
         el("edit").setAttribute("aria-expanded", String(expanded));
         el("edit").querySelector("span").textContent = expanded ? "Свернуть данные" : "Изменить данные";
         el("next").hidden = payback || el("views").hidden;
-        text("context", payback ?
-          "Расчёт учитывает только прямой ущерб от ДТП. Тарифы и снижение потерь — примеры для оценки." :
-          "На аудите разберём причины ДТП, оценим экономию и выберем ТС для пилота.");
+        if (!payback) text("context", "На аудите разберём причины ДТП, оценим экономию и выберем ТС для пилота.");
         update();
       };
       const switchTo = value => {
@@ -583,16 +747,27 @@
       };
       el("edit").onclick = () => { expanded = !expanded; layout(); };
       section.addEventListener("input", update);
+      el("fromMix").onclick = event => {
+        customUnit = false;
+        update(event);
+      };
+      el("autoDamage").onclick = event => {
+        manualDamage = false;
+        update(event);
+        el("damage").focus({preventScroll:true});
+      };
       el("reset").onclick = () => {
         for (const input of root.querySelectorAll("section input")) {
-          if (input.type === "checkbox") input.checked = false;
+          if (input.type === "checkbox") input.checked = input.defaultChecked;
           else input.value = input.defaultValue;
         }
         started = false;
-        example = true;
+        manualDamage = shareEdited = customUnit = false;
+        weights = mix = initialMix;
+        for (const details of section.querySelectorAll("details")) details.open = false;
         update();
       };
-      for (const id of ["damage","average","equipment","subscription"]) {
+      for (const id of ["damage","unitDamage","average","severeKm","severeExtra","indirectUnit"]) {
         el(id).addEventListener("blur", () => {
           const value = Number(el(id).value.replace(/\s/g,""));
           if (el(id).value.trim() && el(id).getAttribute("aria-invalid") !== "true" && Number.isSafeInteger(value)) {
@@ -648,7 +823,7 @@
         track("open");
         request = {...snapshot};
         if (!payback) {
-          for (const key of ["equipment","subscription","months","initial","monthly","total","target","threshold","base","spread","scenarios","checked"]) {
+          for (const key of ["months","total","target","threshold","requiredDamage","base","spread","scenarios","checked"]) {
             delete request[key];
           }
         }

@@ -8,6 +8,13 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 
+def direct_only(page):
+    page.locator("#risks summary").click()
+    page.locator("#useIndirect").uncheck()
+    page.locator("#useSevere").uncheck()
+    page.locator("#risks summary").click()
+
+
 def widget(page):
     page.goto("http://127.0.0.1:8502/web/")
     expect(page.locator('label[for="fleet"]')).to_have_text("ТС в расчёте")
@@ -21,15 +28,16 @@ def widget(page):
     for width in [320, 390, 785, 1024, 1440]:
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        expect(page.locator("#loss")).to_have_text("6 888 000 ₽")
-        expect(page.locator("#ten")).to_have_text("688 800 ₽")
-        expect(page.locator("#thirty")).to_contain_text("2 066 400 ₽")
+        expect(page.locator("#loss")).to_have_text("6 551 612 ₽")
+        expect(page.locator("#ten")).to_have_text("655 161 ₽")
+        expect(page.locator("#thirty")).to_contain_text("1 965 484 ₽")
     page.locator("#open").click()
     expect(page.locator("#send")).to_be_disabled()
     expect(page.locator("#fallback .cta")).to_have_attribute("href", "https://skai.online/contacts/#feedback")
     page.locator("#close").click()
     page.locator("#unknownDamage").check()
     expect(page.locator("#loss")).to_have_text("—")
+    direct_only(page)
     page.locator("#events").fill("8")
     page.locator("#average").fill("1230000")
     page.locator("#unknownShare").check()
@@ -60,14 +68,15 @@ def widget(page):
     page.locator(".skai-feedback-close").click()
     page.wait_for_function("props.skai_roi === ''")
     page.locator("#paybackTab").click()
-    expect(page.locator("#threshold")).to_have_text("37,2%")
+    expect(page.locator("#threshold")).to_have_text("49,9%")
     page.locator("#check1").check()
     page.locator("#plan").click()
     expect(page.locator("#steps")).to_contain_text("до 20 ТС")
     expect(page.locator("#steps")).not_to_contain_text("Причины ДТП и пробег")
     page.locator("#request").click()
     text = page.evaluate("props.skai_roi").replace("\xa0", " ")
-    assert all(v in text for v in ["Пилот", "40 ТС", "7 680 000", "37,2%", "+585 600", "Причины ДТП"])
+    assert all(v in text for v in ["Пилот", "40 ТС", "49,9%", "−2 054 400", "Причины ДТП"])
+    assert "150 000 ₽" not in text and "3 000 ₽" not in text
     page.locator(".skai-feedback-close").click()
     page.wait_for_function("props.skai_roi === ''")
     page.locator("#lossesTab").click()
@@ -96,6 +105,23 @@ def widget(page):
     expect(page.locator("#status")).to_contain_text("принята")
     assert posts[0]["calculation"]["loss"] == 6888000
     assert page.evaluate("events.slice(-4)") == ["submit", "error", "submit", "success"]
+    page.locator("#close").click()
+    page.locator("#reset").click()
+    page.locator("#fleet").fill("80")
+    page.locator("#paybackTab").click()
+    page.locator("#plan").click()
+    page.locator("#request").click()
+    for field in ("name", "company", "contact"):
+        page.locator(f"[name={field}]").fill("test@example.invalid")
+    page.locator("[name=consent]").check()
+    page.locator("#send").click()
+    expect(page.locator("#status")).to_contain_text("Не удалось")
+    pilot = posts[-1]["calculation"]
+    assert not set(pilot).intersection({"equipment", "subscription", "initial", "monthly", "videoKit", "videoMonthly"})
+    assert pilot["example"] and pilot["assumption"] and pilot["damageMode"] == "fleet"
+    assert pilot["damage"] == 16134000 and round(pilot["scenarios"][1]["net"]) == -4916131
+    assert [g["count"] for g in pilot["mix"]] == [40, 16, 8, 8, 4, 4]
+    assert pilot["distance"] == 6960000 and pilot["useIndirect"] and pilot["useSevere"]
     print("Widget, Bitrix24 interface and mocked HTTP form passed")
 
 
@@ -114,32 +140,36 @@ def web_calculators(page, folder):
         save.value.save_as(pdf)
         assert pdf.read_bytes().startswith(b"%PDF-")
         assert "A4" in subprocess.check_output(["pdfinfo", pdf]).decode()
-    expect(page.locator("#goal")).to_contain_text("2 560 000 ₽")
-    for i, amount in enumerate(["−3 547 200 ₽", "+585 600 ₽", "+4 718 400 ₽"]):
+    expect(page.locator("#equipment,#subscription")).to_have_count(0)
+    expect(page.locator("#goal")).to_contain_text("3 440 000 ₽")
+    expect(page.locator("#damageCheck")).to_contain_text("307 143 ₽")
+    for i, amount in enumerate(["−6 389 033 ₽", "−2 458 065 ₽", "+1 472 902 ₽"]):
         expect(page.locator(f"#net{i}")).to_have_text(amount)
     bars = [e.bounding_box() for e in page.locator(".scale i").all()]
-    assert abs(bars[0]["x"] + bars[0]["width"] - bars[1]["x"]) < 1
-    assert bars[1]["x"] == bars[2]["x"]
+    for negative in bars[:2]:
+        assert abs(negative["x"] + negative["width"] - bars[2]["x"]) < 1
     page.locator("#months").fill("12")
-    expect(page.locator("#net1")).to_have_text("−3 004 800 ₽")
-    expect(page.locator("#threshold")).to_have_text("83,6%")
+    expect(page.locator("#net1")).to_have_text("−4 819 355 ₽")
+    expect(page.locator("#threshold")).to_have_text("113,6%")
+    expect(page.locator("#interpretation")).to_contain_text("не покроет")
     page.locator("#months").fill("0")
     expect(page.locator("#pdf")).to_be_disabled()
     expect(page.locator("#threshold")).to_have_text("—")
     page.locator("#months").fill("36")
-    page.locator("summary").click()
+    page.locator("#payback summary").click()
+    page.locator("#base").fill("0")
+    expect(page.locator("#damageCheck")).to_contain_text("экономии от предотвращения ДТП нет")
     page.locator("#base").fill("60")
-    expect(page.locator("#net2")).to_have_text("+8 851 200 ₽")
+    expect(page.locator("#net2")).to_have_text("+5 403 869 ₽")
     page.locator("#edit").click()
     page.locator("#fleet").fill("1000")
+    expect(page.locator("#summary")).to_contain_text("233 986 152 ₽")
+    expect(page.locator("#threshold")).to_have_text("52,5%")
+    page.locator("#damage").fill("9840000")
     expect(page.locator("#interpretation")).to_contain_text("не покроет")
     page.locator("#share").fill("0")
     expect(page.locator("#threshold")).to_have_text("—")
-    expect(page.locator("#net0")).to_have_text("−192 000 000 ₽")
-    page.locator("#equipment").fill("0")
-    page.locator("#subscription").fill("0")
-    expect(page.locator("#threshold")).to_have_text("0,0%")
-    expect(page.locator("#net2")).to_have_text("0 ₽")
+    expect(page.locator("#net0")).to_have_text("−258 000 000 ₽")
     page.locator("#lossesTab").click()
     expect(page.locator("#fleet")).to_have_value("1000")
     page.locator("#unknownDamage").check()
@@ -147,9 +177,84 @@ def web_calculators(page, folder):
     expect(page.locator("#plan")).to_be_disabled()
     expect(page.locator("#events")).to_be_visible()
     page.locator("#reset").click()
-    expect(page.locator("#threshold")).to_have_text("37,2%")
-    expect(page.locator("#net1")).to_have_text("+585 600 ₽")
+    expect(page.locator("#threshold")).to_have_text("52,5%")
+    expect(page.locator("#net1")).to_have_text("−2 458 065 ₽")
     print("Website payback, scenarios, shared inputs, layout, PDF and edge cases passed")
+
+
+def dynamic_damage(page):
+    page.goto("http://127.0.0.1:8502/web/")
+    page.set_viewport_size({"width": 390, "height": 844})
+    def amount():
+        return "".join(page.locator("#damage").input_value().split())
+
+    expect(page.locator("#indirectValue")).to_have_text("433 187 ₽")
+    expect(page.locator("#severeValue")).to_have_text("859 259 ₽")
+    page.locator("#mix summary").click()
+    page.locator("#qty5").fill("12")
+    expect(page.locator("#fleet")).to_have_value("50")
+    assert amount() == "8347000"
+    expect(page.locator("#severeValue")).to_have_text("933 333 ₽")
+    page.locator("#risks summary").click()
+    page.locator("#actualEvents").fill("-1")
+    expect(page.locator("#pdf")).to_be_disabled()
+    page.locator("#actualEvents").fill("0")
+    assert amount() == "0"
+    expect(page.locator("#loss")).to_have_text("653 333 ₽")
+    page.locator("#actualEvents").fill("8")
+    assert amount() == "9352381"
+    expect(page.locator("#indirectValue")).to_have_text("546 608 ₽")
+    page.locator("#severeKm").fill("0")
+    expect(page.locator("#pdf")).to_be_disabled()
+    page.locator("#useSevere").uncheck()
+    expect(page.locator("#loss")).to_have_text("6 929 292 ₽")
+    page.locator("#reset").click()
+    direct_only(page)
+    page.locator("#plus").click()
+    assert amount() == "8315000"
+    page.locator("#minus").click()
+    assert amount() == "8067000"
+    page.locator("#fleet").fill("")
+    assert amount() == ""
+    expect(page.locator("#ten")).to_have_text("—")
+    page.locator("#fleet").fill("20")
+    assert amount() == "4033500"
+    expect(page.locator("#loss")).to_have_text("2 823 450 ₽")
+    expect(page.locator("#perCar")).to_contain_text("141 173 ₽")
+    page.locator("#unitDetails summary").click()
+    page.locator("#unitDamage").fill("-1")
+    expect(page.locator("#pdf")).to_be_disabled()
+    page.locator("#unitDamage").fill("400000")
+    assert amount() == "8000000"
+    page.locator("#next").click()
+    expect(page.locator("#summary")).to_contain_text("Оценка")
+    expect(page.locator("#net1")).to_have_text("+1 560 000 ₽")
+    page.locator("#edit").click()
+    page.locator("#fleet").fill("40")
+    assert amount() == "16000000"
+    expect(page.locator("#net1")).to_have_text("+3 120 000 ₽")
+    page.locator("#damage").fill("5000000")
+    page.locator("#fleet").fill("5")
+    assert amount() == "5000000"
+    expect(page.locator("#threshold")).to_have_text("12,3%")
+    page.locator("#unknownDamage").check()
+    page.locator("#events").fill("2")
+    page.locator("#average").fill("125000")
+    page.locator("#fleet").fill("10")
+    expect(page.locator("#summary")).to_contain_text("250 000 ₽")
+    page.locator("#events").fill("0")
+    expect(page.locator("#summary")).to_contain_text("Потери за год 0 ₽")
+    page.locator("#unknownDamage").uncheck()
+    assert amount() == "5000000"
+    page.locator("#damage").fill("0")
+    page.locator("#minus").click()
+    assert amount() == "0"
+    page.locator("#autoDamage").click()
+    assert amount() == "3600000"
+    page.locator("#reset").click()
+    page.locator("#plus").click()
+    assert amount() == "8315000"
+    print("Automatic, per-vehicle, event and manual damage modes passed")
 
 
 def check_fonts(page):
@@ -176,22 +281,21 @@ def check_fonts(page):
 def manager(page, folder):
     page.set_viewport_size({"width": 1440, "height": 950})
     page.goto("http://127.0.0.1:8501/")
-    expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    expect(page.locator(".skai-hero")).to_contain_text("52,5%")
     check_fonts(page)
     with page.expect_download() as save:
         page.get_by_text("Скачать PDF", exact=True).click()
     handout = folder / "express.pdf"
     save.value.save_as(handout)
     text = subprocess.check_output(["pdftotext", "-layout", handout, "-"]).decode()
-    assert "37,2%" in text and "585 600" in text and text.count("\f") == 1
+    assert "52,5%" in text and "-2 458 065" in text and text.count("\f") == 1
+    assert "307 143" in text and "201 675" in text and "На старте" not in text
+    assert "433 187" in text and "859 259" in text
     assert "подберите ТС" in " ".join(text.split())
-    count = page.locator(".st-key-scenario_widget_quick_count input")
-    count.fill("8")
-    count.press("Enter")
     page.get_by_text("Перенести в подробный расчёт", exact=True).click()
     download = page.locator(".st-key-download_report_pdf").get_by_text("Скачать PDF", exact=True)
     download.wait_for()
-    expect(page.locator(".st-key-skai-result-project")).to_contain_text("585 600")
+    expect(page.locator(".st-key-skai-result-project")).to_contain_text("2 458 065")
     check_fonts(page)
     with page.expect_download() as save:
         download.click()
@@ -199,7 +303,8 @@ def manager(page, folder):
     save.value.save_as(pdf)
     content = subprocess.check_output(["pdftotext", "-layout", pdf, "-"]).decode()
     first = content.split("\f")[0]
-    assert all(v in first for v in ["37,2%", "2 560 000", "585 600", "План пилота"])
+    assert all(v in first for v in ["52,5%", "3 440 000", "-2 458 065", "План пилота"])
+    assert "CAPEX" not in content and "OPEX" not in content
     assert "Затраты и эффект по месяцам" in content
     page.get_by_text("Сохранение и загрузка параметров", exact=True).click()
     with page.expect_download() as save:
@@ -207,23 +312,25 @@ def manager(page, folder):
     scenario = folder / "scenario.json"
     save.value.save_as(scenario)
     payload = json.loads(scenario.read_text())
-    assert payload["settings"]["quick_count"] == 8
+    assert "quick_count" not in payload["settings"]
+    assert not {"v_cap", "v_op", "quick_damage"}.intersection(payload["settings"])
     horizon = page.locator(".st-key-scenario_widget_video_horizon input")
     horizon.fill("12")
     horizon.press("Enter")
-    expect(page.locator(".skai-bars")).to_contain_text("−3 004 800")
+    expect(page.locator(".skai-bars")).to_contain_text("−4 819 355")
     upload = page.locator('input[type="file"]')
     upload.set_input_files(scenario)
-    expect(page.locator(".skai-bars")).to_contain_text("+585 600")
+    expect(page.locator(".skai-bars")).to_contain_text("−2 458 065")
     expect(horizon).to_have_value("36")
     for version, data, result in [
-        ("1.5", {"settings": {}}, "+8 851 200"),
+        ("1.5", {"settings": {"include_total_loss": False}}, "+6 211 200"),
         ("1.4", {"currency": "₸ (KZT)", "v_cap": 120000 * 6.13}, "₸"),
-        ("1.6", {"settings": {"driver_fault_pct": 150}}, "Ошибка чтения файла"),
+        ("1.6", {"settings": {"v_cap": 1, "v_op": 0}}, "−2 054 400"),
+        ("1.7", {"settings": {"driver_fault_pct": 150}}, "Ошибка чтения файла"),
     ]:
         upload.set_input_files({"name": f"{version}.json", "mimeType": "application/json",
                                 "buffer": json.dumps({"version": version, **data}).encode()})
-        expect(page.locator("[data-testid=stSidebar]" if version == "1.6" else ".skai-bars")).to_contain_text(result)
+        expect(page.locator("[data-testid=stSidebar]" if version == "1.7" else ".skai-bars")).to_contain_text(result)
     expect(page.locator("[data-testid=stException]")).to_have_count(0)
     print("Manager quick transfer, PDF, JSON roundtrip, legacy and invalid input passed")
 
@@ -242,7 +349,7 @@ def check_card_spacing(page, *, quick):
 
 def mobile(page):
     page.goto("http://127.0.0.1:8501/")
-    expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    expect(page.locator(".skai-hero")).to_contain_text("52,5%")
     expect(page.locator(".st-key-skai-card-quick")).to_contain_text("ТС в расчёте")
     check_fonts(page)
     check_card_spacing(page, quick=True)
@@ -267,6 +374,7 @@ if __name__ == "__main__":
         desktop.set_default_timeout(15000)
         widget(desktop)
         web_calculators(desktop, Path(temp))
+        dynamic_damage(desktop)
         manager(desktop, Path(temp))
         mobile(browser.new_page(is_mobile=True, has_touch=True, color_scheme="dark", viewport={"width": 390, "height": 844}))
         browser.close()

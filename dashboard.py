@@ -19,10 +19,14 @@ def group_label(name, *, short=False):
 
 
 def fmt(value):
+    if abs(value) < .5:
+        return "0"
     return f"{value:,.0f}".replace(",", " ")
 
 
 def signed(value):
+    if abs(value) < .5:
+        return "0"
     return ("+" if value > 0 else "−" if value < 0 else "") + fmt(abs(value))
 
 
@@ -34,18 +38,20 @@ def pct(ratio):
     return f"{ratio:.1%}".replace(".", ",")
 
 
-def headline(container, case, cases, currency, *, scoring=False):
+def headline(container, case, cases, currency, *, breakdown, scoring=False, attributed=False):
     if not case.vehicles:
         container.info("Для оценки видеоаналитики выберите группы в разделе «Модули».")
         return
     if not case.cost:
         explanation = "Указаны нулевые затраты. Проверьте стоимость оборудования и подписки."
     elif not case.annual_exposure:
-        explanation = "Нет доступного ущерба. Снижение прямых потерь не покроет затраты."
+        explanation = "Нет доступных потерь. Экономия от предотвращения ДТП не покроет затраты."
     elif case.threshold > 1:
         explanation = "Даже полное устранение этих потерь не покроет затраты за выбранный срок."
+    elif case.threshold > cases[1][1]:
+        explanation = f"При снижении потерь на {cases[1][1]:.0%} затраты не окупятся за {case.months} мес. Нужен более высокий результат."
     else:
-        explanation = "На столько нужно снизить потери по вине водителей, чтобы покрыть затраты на видеоаналитику."
+        explanation = f"Такое снижение потерь по вине водителей покроет затраты за {case.months} мес."
     color = "#ffd369" if case.threshold > cases[1][1] else "#76ffbc"
     scope = " после скоринга" if scoring else ""
     container.markdown(
@@ -74,11 +80,10 @@ def headline(container, case, cases, currency, *, scoring=False):
         unsafe_allow_html=True,
     )
     right.markdown(
-        f'<div class="skai-box"><h4>Только прямой ущерб</h4>'
+        f'<div class="skai-box"><h4>Потери по вине водителей</h4>'
         f'{case.vehicles} ТС · база{scope} за год<b>{fmt(case.annual_exposure)} {currency}</b>'
         f'Затраты на видео за {duration}<b>{fmt(case.cost)} {currency}</b>'
-        f'<small><span>Старт — {fmt(case.initial)} {currency},</span> '
-        f'<span>в месяц — {fmt(case.monthly)} {currency}</span></small></div>',
+        f'<small><span>{"После" if attributed else "До"} учёта вины</span> · {escape(breakdown)}</small></div>',
         unsafe_allow_html=True,
     )
 
@@ -127,7 +132,7 @@ def priorities(container, groups, selected, reduction, currency, widget):
         })
     container.caption(
         f"Видеоаналитика · снижение на {reduction:.0%} · {horizon} мес. Группы отсортированы по чистому эффекту на ТС. "
-        "Риск указан до внедрения, в потенциале учтён остаток после скоринга. Только прямой ущерб и тариф видео."
+        "Учитываются выбранные статьи ущерба и риск после скоринга."
     )
     container.dataframe(rows, hide_index=True, width="stretch")
     delay = widget(container.number_input, "Через сколько месяцев подключить остальные группы", "phase_delay",
@@ -137,9 +142,10 @@ def priorities(container, groups, selected, reduction, currency, widget):
     options = []
     for title, subset, wait in plans:
         if subset:
-            upfront, cost, net = rollout(subset, reduction, wait)
-            options.append((title, fmt(upfront), fmt(cost), signed(net)))
-    container.dataframe([dict(zip(("Вариант", f"На старте, {currency}", f"Все затраты, {currency}",
+            _, cost, net = rollout(subset, reduction, wait)
+            covered = subset[:1] if wait >= horizon else subset
+            options.append((title, sum(case.vehicles for _, case, *_ in covered), fmt(cost), signed(net)))
+    container.dataframe([dict(zip(("Вариант", "Охват, ТС", f"Все затраты, {currency}",
                                    f"Чистый эффект, {currency}"), row)) for row in options],
                         hide_index=True, width="stretch")
     container.caption("Затраты и экономия возникают с подключения. Если пауза не короче горизонта, в расчёт входит только первая группа.")
@@ -148,7 +154,7 @@ def priorities(container, groups, selected, reduction, currency, widget):
     elif any(case.net(reduction) <= 0 for _, case, *_ in groups):
         decision = f"Начните с группы «{short}». Отложите оснащение групп с неположительным эффектом."
     else:
-        decision = f"По прямому ущербу все группы дают положительный эффект. Проверьте на пилоте группу «{short}» перед полным оснащением."
+        decision = f"По выбранным статьям все группы дают положительный эффект. Проверьте на пилоте группу «{short}» перед полным оснащением."
     container.write(decision)
     return decision, options
 
@@ -172,7 +178,7 @@ def pilot_program(container, groups, currency, widget):
     if qty < 2:
         plan.append("В группе одно ТС. Для параллельного контроля потребуется сопоставимое ТС из другого парка.")
     if case.threshold > 1:
-        plan.append("Цель недостижима только за счёт прямого ущерба. До пилота пересмотрите условия.")
+        plan.append("Даже устранения всех выбранных потерь недостаточно для окупаемости. До пилота пересмотрите условия.")
     sufficiency = f"По исходной частоте ожидается {expected:.2f} ДТП на группу за пилот. "
     if expected < 1:
         sufficiency += "Пробега недостаточно даже для одного ожидаемого ДТП. Увеличьте охват или срок. "
