@@ -1,6 +1,5 @@
 """Sales conversation views shared by the quick and detailed calculations."""
 
-from html import escape
 from math import isfinite
 
 import streamlit as st
@@ -36,56 +35,6 @@ def pct(ratio):
     if 0 < ratio < 0.0005:
         return "<0,1%"
     return f"{ratio:.1%}".replace(".", ",")
-
-
-def headline(container, case, cases, currency, *, breakdown, scoring=False, attributed=False):
-    if not case.vehicles:
-        container.info("Для оценки видеоаналитики выберите группы в разделе «Модули».")
-        return
-    if not case.cost:
-        explanation = "Указаны нулевые затраты. Проверьте стоимость оборудования и подписки."
-    elif not case.annual_exposure:
-        explanation = "Нет доступных потерь. Экономия от предотвращения ДТП не покроет затраты."
-    elif case.threshold > 1:
-        explanation = "Даже полное устранение этих потерь не покроет затраты за выбранный срок."
-    elif case.threshold > cases[1][1]:
-        explanation = f"При снижении потерь на {cases[1][1]:.0%} затраты не окупятся за {case.months} мес. Нужен более высокий результат."
-    else:
-        explanation = f"Такое снижение потерь по вине водителей покроет затраты за {case.months} мес."
-    color = "#ffd369" if case.threshold > cases[1][1] else "#76ffbc"
-    scope = " после скоринга" if scoring else ""
-    container.markdown(
-        f'<div class="skai-hero"><div>Порог окупаемости<b style="color:{color}">{pct(case.threshold)}</b></div>'
-        f'<div>{explanation}<small>Цель — {fmt(case.annual_target)} {currency} в год</small></div></div>',
-        unsafe_allow_html=True,
-    )
-    left, right = container.columns([1.25, 1])
-    effects = [case.net(rate) for _, rate in cases]
-    scale = max(map(abs, effects)) or 1
-    rows = ""
-    for (name, rate), value in zip(cases, effects):
-        side = "right" if value < 0 else "left"
-        status = "loss" if value < 0 else "gain" if value > 0 else ""
-        rows += (
-            f'<div class="skai-bar-row" title="{escape(name)}"><span>{rate:.0%}</span>'
-            f'<div class="skai-axis"><i style="{side}:50%;width:{abs(value)/scale*50:.5f}%;'
-            f'background:{"#ff595b" if value < 0 else "#19d589"}"></i></div>'
-            f'<strong class="skai-{status}">{signed(value)} {currency}</strong></div>'
-        )
-    duration = f"{case.months}&nbsp;мес."
-    left.markdown(
-        f'<div class="skai-box"><h4>Чистый эффект за {duration}</h4>'
-        f'Если потери{scope} снизятся на…<div class="skai-bars">{rows}</div>'
-        '<small>Сценарные допущения. Результат не гарантирован.</small></div>',
-        unsafe_allow_html=True,
-    )
-    right.markdown(
-        f'<div class="skai-box"><h4>Потери по вине водителей</h4>'
-        f'{case.vehicles} ТС · база{scope} за год<b>{fmt(case.annual_exposure)} {currency}</b>'
-        f'Затраты на видео за {duration}<b>{fmt(case.cost)} {currency}</b>'
-        f'<small><span>{"После" if attributed else "До"} учёта вины</span> · {escape(breakdown)}</small></div>',
-        unsafe_allow_html=True,
-    )
 
 
 SOURCES = ("По умолчанию", "Факт клиента", "Оценка клиента", "Уточнить")

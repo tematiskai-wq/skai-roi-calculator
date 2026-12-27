@@ -10,13 +10,14 @@ from contextlib import contextmanager
 from html import escape
 from pathlib import Path
 from brand_fonts import font_css
+from figures import figures, group_details, grouped_input_style, headline, money, number, ratio
 from report_pdf import build_report_pdf, build_quick_pdf
 from economics import (
     DEFAULT_FLEET, MODEL, PRESETS, VideoCase, dispatcher_budget, expected_accidents, fleet_estimate,
     group_cases, indirect_per_incident, normalized, resize_fleet, scenarios, video_tariff,
 )
 from dashboard import (
-    CHECKS, COMMERCIAL_GROUP, SOURCES, fmt, group_label, headline, pct, pilot_program, priorities, quality, signed,
+    CHECKS, COMMERCIAL_GROUP, SOURCES, fmt, group_label, pct, pilot_program, priorities, quality, signed,
 )
 
 # Настройка страницы в строгом B2B стиле
@@ -582,6 +583,7 @@ iframe[title="skai_nav_controller"] {
 if fonts := font_css():
     st.html(f"<style>{fonts}</style>")
 st.html(Path(__file__).with_name("assets") / "dashboard.css")
+st.html(Path(__file__).with_name("web") / "figures.css")
 
 # СПОСОБ 2: JS-ПЕРЕХВАТЧИК НАВИГАЦИИ (STREAMLIT CLOUD)
 navigation_html = """
@@ -975,6 +977,7 @@ def quick_view():
     damage = scenario_widget(card.number_input, f"Прямой ущерб после страховки, {unit}", "quick_damage",
                              qty * unit_rub, step=10000.0, format="%.0f",
                              help="Введите сумму за весь парк, чтобы зафиксировать её при изменении числа ТС.")
+    display_values = [f"{damage:.0f}"]
     if "quick_damage" in scenario:
         damage_basis = "Сумма за весь парк введена вручную"
         card.caption(damage_basis)
@@ -984,23 +987,17 @@ def quick_view():
         source = "Оценка" if "quick_unit_damage" in scenario else "Пример"
         damage_basis = f"{source} · {fmt(unit_rub * exchange)} {unit} на ТС в год"
         with card.expander(damage_basis):
-            scenario_widget(st.number_input, f"Средний прямой ущерб на ТС за год, {unit}", "quick_unit_damage",
-                            modeled / qty, step=1000.0, format="%.0f")
+            per_vehicle = scenario_widget(st.number_input, f"Прямой ущерб на ТС в год, {unit}", "quick_unit_damage",
+                                          modeled / qty, step=1000.0, format="%.0f")
+            display_values.append(f"{per_vehicle:.0f}")
             if "quick_unit_damage" in scenario:
                 st.button("Вернуть оценку по группам", type="tertiary",
                           on_click=scenario.pop, args=("quick_unit_damage", None))
-            st.caption("Сценарные допущения по группам")
-            if "quick_count" in scenario:
-                st.caption(f"Вместо ожидаемых {expected:g} ДТП за год используем указанное число. "
-                           "Распределяем его между группами пропорционально ожидаемому числу ДТП.")
-            for name, n in mix.items():
-                if n:
-                    g = presets[name]
-                    st.caption(f"{g['title']} · {n} ТС · {fmt(g['mileage'])} км на ТС · {g['per100']:g} ДТП на 100 ТС в год · "
-                               f"{fmt(g['accident_cost'] * exchange)} {unit} за ДТП.")
+            st.html(group_details(mix, expected, scenario.get("quick_count"), modeled, exchange, unit,
+                                  custom="quick_unit_damage" in scenario))
     with card.expander("Косвенный ущерб и тяжёлые ДТП"):
         count = scenario_widget(st.number_input, "Число ДТП за год, если известно", "quick_count", None,
-                                min_value=0, step=1, placeholder=f"Оценка по парку — {expected:g}",
+                                min_value=0, step=1, placeholder=f"По парку — {number(expected, 3)}",
                                 help="Уточняет оценку по группам и косвенный ущерб. Сумма за парк или на одно ТС, введённая вручную, сохраняется.")
         incidents = expected if count is None else count
         indirect = severe = 0.
@@ -1015,15 +1012,33 @@ def quick_view():
             hourly, _ = dispatcher_budget(dispatcher, max(1., round(qty / 25, 1)), incidents, 0)
             per_event = indirect_per_incident(days, driver, daily, hourly, exchange)
             indirect = incidents * per_event
-            st.caption(f"Простой и разбор · {incidents:g} ДТП × {fmt(per_event)} {unit}. "
-                       f"На разбор заложено {MODEL['reviewHours']} ч на случай.")
+            display_values.extend(f"{v:.2f}" for v in (driver, daily, dispatcher))
+            st.html(figures(
+                (f"Простой за {number(days)} раб. дн.", money(days * (driver / MODEL["workingDays"] + daily), unit)),
+                (f'Разбор за {MODEL["reviewHours"]} ч', money(hourly * MODEL["reviewHours"], unit)),
+                ("На одно ДТП", money(per_event, unit)),
+                ("ДТП за год", number(incidents, 3)),
+                ("Косвенный ущерб за год", money(indirect, unit)),
+            ))
+            st.caption(f'В месяце принимаем {number(MODEL["workingDays"])} рабочего дня водителя и '
+                       f'{MODEL["workingHours"]} часов диспетчера. '
+                       "Если водитель продолжает работу на другом ТС, исключите его оплату за эти дни.")
         if scenario_widget(st.checkbox, "Риск тяжёлых ДТП", "include_total_loss"):
             extra = scenario_widget(st.number_input, f"Дополнительный ущерб за случай, {unit}", "total_loss_cost", step=10000.)
             interval = scenario_widget(st.number_input, "Пробег на тяжёлое ДТП, км", "total_loss_km",
                                        MODEL["severeKm"], min_value=1, step=100000)
             severe = extra * distance / interval
-            st.caption(f"Оценка годового пробега — {fmt(distance)} км. Укажите только дополнительный ущерб.")
+            display_values.extend((f"{extra:.2f}", str(interval)))
+            st.html(figures(
+                ("Пробег парка за год", f"{number(distance)} км"),
+                ("Интервал, лет", ratio(interval / distance)),
+                ("Тяжёлых ДТП в год", number(distance / interval, 3)),
+                ("Риск за год", money(severe, unit)),
+            ))
+            st.caption("Пробег парка делим на пробег между тяжёлыми ДТП и умножаем на дополнительный ущерб. "
+                       "Так оцениваем средние потери за год.")
         st.caption("Исключите статьи, если они уже вошли в ваши данные. Проверьте стоимость простоя и риск по истории парка.")
+    st.html(grouped_input_style(display_values))
     combined = damage + indirect + severe
     share = scenario_widget(card.slider, "Доля ущерба по вине водителей, %", "driver_fault_pct", 70, min_value=0, max_value=100)
     months = scenario_widget(card.number_input, "Горизонт, мес.", "video_horizon", 36, min_value=1, max_value=120)
@@ -1037,7 +1052,7 @@ def quick_view():
              f"{fmt(required)} {unit} на ТС в год. В расчёте — {fmt(combined / qty)} {unit}." if required else
              "При нулевой доле вины или нулевом снижении потерь экономии от предотвращения ДТП нет.")
     if "driver_fault_pct" not in scenario:
-        damage_basis += " · Доля вины приведена для примера."
+        damage_basis += " · Доля вины приведена для примера"
     breakdown = f"Прямой ущерб — {fmt(damage)} {unit}, косвенный — {fmt(indirect)} {unit}, риск тяжёлых ДТП — {fmt(severe)} {unit}."
     composition = " · ".join(f"{presets[k]['title']} {n}" for k, n in mix.items() if n)
     export.download_button("Скачать PDF", data=build_quick_pdf(case, cases, unit, breakdown, share, pct(case.threshold),
@@ -1045,7 +1060,7 @@ def quick_view():
                            file_name="SKAI-express.pdf", mime="application/pdf", on_click="ignore",
                            icon=":material/download:", key="quick_pdf")
     with results:
-        headline(results, case, cases, unit, breakdown=breakdown)
+        headline(results, case, cases, unit, breakdown=(damage, indirect, severe))
         st.write(f"При снижении на 10% экономия до затрат составит **{fmt(case.annual_exposure * .1)} {unit} в год**.")
         st.caption(check)
     st.subheader("Уточнить расчёт по группам")
@@ -1181,7 +1196,7 @@ with fleet_step.section("Количество ТС по категориям", "
                                         required=True, disabled=qty == 0, min_value=0.0, step=0.5, format="%.3f",
                                         help="Укажите годовое число ДТП для всей группы. Если за период ДТП не было, введите 0.")
             if qty and f"acc_{name}" not in scenario:
-                risk_step.caption(f"Пример · {expected_accidents(preset, 100):g} ДТП на 100 ТС в год. "
+                risk_step.caption(f"Пример · {number(expected_accidents(preset, 100))} ДТП на 100 ТС в год. "
                                   "Замените расчётное значение фактическим числом ДТП.")
             elif qty and risk_step.container is not None:
                 risk_step.container.button("Вернуть оценку по числу ТС", key=f"auto_count_{group_index}", type="tertiary",
@@ -1752,7 +1767,7 @@ with comparison_tab:
                            video_capex, video_opex, horizon)
     cases = scenarios(base_eff, sensitivity)
     headline(overview, video_case, cases, curr_symbol, scoring=bool(set(scoring_groups) & set(video_groups)),
-             breakdown=video_breakdown, attributed=True)
+             breakdown=(direct_at_full_efficiency, included_indirect, included_severe), attributed=True)
     if video_groups and video_name not in selected_modules:
         overview.info("Видеоаналитика рассматривается отдельно. Её затраты и экономия не входят в выбранный проект.")
     if not video_groups:
@@ -2474,6 +2489,11 @@ with method_section.expander("Обоснование показателей эф
 
     ### Видеоаналитика, страхование и тяжёлые ДТП
 
+    * **Частота ДТП.** Для примера взяты условные группы с разной частотой. Введите число ДТП из реестра
+      и проверьте средний ущерб после страховых выплат. Для сравнения парков разделите число ДТП за год
+      на среднее число работающих ТС за тот же период и умножьте на 100. Учитывайте разницу в пробеге.
+      [Данные Банка России по ОСАГО](https://www.cbr.ru/statistics/insurance/osago/) отражают выплаты
+      по договорам. По ним нельзя напрямую оценить все ДТП с расходами вашего парка.
     * <span id="just-accidents"></span>**Видеоаналитика.** Стартовое допущение — снижение на 40%
       среди ДТП, на которые модуль способен повлиять. Для прогноза по парку сначала выделите
       такие ДТП из общего числа и сравните данные до и после внедрения с учётом пробега и охвата.

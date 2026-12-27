@@ -29,6 +29,22 @@
 .st-key-skai-card-quick [data-testid="stNumberInputContainer"],
 .st-key-skai-card-quick [data-baseweb="input"] {background:var(--skai-tile); border:0}
 .st-key-skai-card-quick input {font-size:1.16rem;font-weight:600}
+.stApp {
+    --figure-ink:light-dark(#101d34,#f4f8ff); --figure-muted:light-dark(#415875,#c1d0e7);
+    --figure-bg:var(--skai-tile); --figure-line:light-dark(#c2d5ee,#415a7d);
+    --figure-blue:light-dark(#1059d8,#92c1ff);
+}
+.stApp .st-key-skai-card-quick [data-testid="stExpander"] > details {border-color:var(--figure-line)}
+.stApp .st-key-skai-card-quick dl.skai-figures {padding-inline:13px}
+.stApp .st-key-skai-card-quick [data-testid="stExpander"] > details[open] > summary {
+    color:var(--figure-blue); background:var(--figure-bg)
+}
+.stApp .st-key-skai-card-quick [data-testid="stExpander"] > details[open] > summary p {font-weight:600}
+.stApp .skai-box > small:has(+ .skai-figures) {display:block; font-size:14px; margin-top:1rem}
+.stApp .skai-box .skai-figures {margin:8px 0 0; padding:10px 0 0; background:transparent; border-radius:0; border-top:1px solid var(--figure-line)}
+.stApp .skai-box .skai-figures > div:last-child {padding:0; border:0}
+.stApp .skai-box .skai-figures > div:last-child :is(dt,dd) {font-size:inherit; color:inherit}
+.stApp .skai-box .skai-figures > div:last-child dt {color:var(--figure-muted); font-weight:400}
 .st-key-skai-result-overview {scroll-margin-top:5rem}
 @media (max-width: 760px) {
     /* Streamlit offsets the last paragraph by -1rem. Our HTML cards have no paragraph margin. */
@@ -48,6 +64,14 @@
 .stApp [data-testid="stMain"] h3 {scroll-margin-top:5rem}
 @media (min-width: 761px) {
     .skai-hero {margin-bottom:.85rem}
+    /* With the sidebar open, a tablet may leave less than 500 px for both columns. */
+    .stApp [data-testid="stColumn"]:has(.st-key-skai-card-quick) {min-width:min(100%,20rem)}
+    .stApp [data-testid="stHorizontalBlock"]:has(.st-key-skai-card-quick) > [data-testid="stColumn"]:last-child {
+        min-width:min(100%,26rem)
+    }
+    .stApp [data-testid="stHorizontalBlock"]:has(.skai-bars):not(:has(.skai-hero)) > [data-testid="stColumn"] {
+        min-width:min(100%,17.5rem)
+    }
 }
 .st-key-skai-result-overview :is([data-testid="stNumberInputContainer"],[data-baseweb="input"]) {background:var(--skai-tile);border:0}
 [data-testid="stSidebar"] {--skai-rule:#30405b;--skai-muted:#b7c8e3;--skai-accent:#96bfff}

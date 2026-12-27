@@ -17,6 +17,9 @@ def data_url(path, media):
 def package(output, fonts):
     output.mkdir(parents=True, exist_ok=True)
     js, css, logo = (ROOT / name for name in ASSETS)
+    styles = css.read_text(encoding="utf-8").replace(
+        '@import "./figures.css";', (ROOT / "web/figures.css").read_text(encoding="utf-8")
+    )
     model = json.loads((ROOT / "web/model.json").read_text(encoding="utf-8"))
     # Ship a self-contained script. The development server reads the same file as Streamlit.
     source = js.read_text(encoding="utf-8").replace(
@@ -25,12 +28,13 @@ def package(output, fonts):
     with ZipFile(output / "SKAI-WordPress.zip", "w", ZIP_DEFLATED) as wp:
         wp.write(ROOT / "wordpress/skai-calculators.php", "skai-calculators/skai-calculators.php")
         wp.writestr("skai-calculators/" + ASSETS[0], source)
-        for path in ASSETS[1:]:
-            wp.write(ROOT / path, f"skai-calculators/{path}")
+        wp.writestr("skai-calculators/" + ASSETS[1], styles)
+        wp.write(logo, "skai-calculators/" + ASSETS[2])
 
     with ZipFile(output / "SKAI-web.zip", "w", ZIP_DEFLATED) as static:
         static.writestr(ASSETS[0], source)
-        for path in (*ASSETS[1:], "web/index.html", "web/README.md"):
+        static.writestr(ASSETS[1], styles)
+        for path in (ASSETS[2], "web/index.html", "web/README.md"):
             static.write(ROOT / path, path)
 
     html = (ROOT / "web/index.html").read_text(encoding="utf-8")
@@ -41,7 +45,8 @@ def package(output, fonts):
             html = re.sub(r'https://[^"]+/' + re.escape(filename), data_url(fonts / filename, "font/woff2"), html)
     else:
         html = re.sub(r"@font-face\s*{[^}]*}", "", html)
-    inline = (f'<script data-css="{data_url(css, "text/css;charset=utf-8")}" '
+    encoded_css = base64.b64encode(styles.encode("utf-8")).decode("ascii")
+    inline = (f'<script data-css="data:text/css;charset=utf-8;base64,{encoded_css}" '
               f'data-logo="{data_url(logo, "image/svg+xml")}">{source}</script>')
     html = html.replace('  <script defer src="./skai-calculator.js"></script>', "")
     html = html.replace("</body>", inline + "\n</body>")

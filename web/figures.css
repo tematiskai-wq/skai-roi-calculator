@@ -1,0 +1,40 @@
+/* Kept identical in Streamlit and the site widget. */
+.skai-estimate, .skai-figures {
+  color:var(--figure-ink); font-size:15px; line-height:1.35;
+  font-variant-numeric:tabular-nums; text-align:left;
+}
+.skai-estimate-title {font-size:18px; font-weight:600; letter-spacing:-.02em}
+.skai-estimate-info {color:var(--figure-muted); font-size:14px; margin:5px 0 12px}
+.skai-estimate-info:last-child {margin:12px 0 0}
+.skai-estimate .skai-group {
+  display:block; margin:0; border:0; border-radius:0; background:none;
+  border-top:1px solid var(--figure-line);
+}
+.skai-group > summary {
+  list-style:none; user-select:none; display:grid; grid-template-columns:minmax(0,1fr) auto 10px;
+  cursor:pointer; padding:11px 2px; gap:10px; align-items:center;
+  font-size:15px; line-height:1.25; font-weight:600; overflow-wrap:anywhere; color:inherit;
+  border:0; background:none; border-radius:0;
+}
+.skai-group > summary::-webkit-details-marker {display:none}
+.skai-group > summary:focus-visible {outline:2px solid var(--figure-blue); outline-offset:1px}
+.skai-group > summary:hover, .skai-group[open] > summary {color:var(--figure-blue)}
+.skai-group > summary::after {
+  content:""; display:block; width:7px; height:7px; color:var(--figure-muted);
+  border:solid currentColor; border-width:0 1.8px 1.8px 0; transform:translateY(-2px) rotate(45deg);
+}
+.skai-group[open] > summary::after {transform:translateY(2px) rotate(225deg)}
+.skai-group small {display:block; font-size:14px; font-weight:400; margin-top:3px; color:var(--figure-muted)}
+.skai-group strong {color:var(--figure-blue); font-weight:600; font-size:20px; letter-spacing:-.03em}
+.skai-figures {
+  display:grid; gap:8px; margin:0; padding:13px;
+  background:var(--figure-bg); border-radius:14px; font-size:14px;
+}
+.skai-group .skai-figures {margin-bottom:12px}
+.skai-figures > div {display:flex; align-items:baseline; justify-content:space-between; gap:2px 8px; flex-wrap:wrap}
+.skai-figures dt, .skai-figures dd {padding:0; margin:0; font-size:inherit; line-height:1.35}
+.skai-figures dt {color:var(--figure-muted); font-weight:400}
+.skai-figures dd {text-align:right; margin-left:auto; font-weight:600; overflow-wrap:anywhere}
+.skai-figures > div:last-child {border-top:1px solid var(--figure-line); padding-top:9px}
+.skai-figures > div:last-child :is(dt,dd) {font-weight:600; color:var(--figure-ink)}
+.skai-figures > div:last-child dd {color:var(--figure-blue); font-size:16px}

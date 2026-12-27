@@ -26,6 +26,8 @@
   const initialMix = groups.map(g => g.qty);
   const sum = values => values.reduce((total, x) => total + x, 0);
   const decimal = value => value == null ? "—" : value.toLocaleString("ru-RU", {maximumFractionDigits:3});
+  const ratio = value => value > 0 && value < .005 ? "<0,01" :
+    value.toLocaleString("ru-RU", {maximumFractionDigits:2});
   const defaultIndirect = Math.round(model.downtimeDays * model.driverMonthly / model.workingDays
     + model.reviewHours * model.dispatcherMonthly / model.workingHours);
 
@@ -52,9 +54,8 @@
   }
 
   // Matches VideoCase and scenarios in economics.py. Missing figures never become zero.
-  function calculate({vehicles, mix, damage, damageMode, unitDamage, accidents, average, share, assumption,
+  function calculate({vehicles, mix, estimate, damage, damageMode, unitDamage, accidents, average, share, assumption,
                       months, base, spread, useIndirect, indirectUnit, actualEvents, invalidCount, useSevere, severeExtra, severeKm}) {
-    const estimate = fleetEstimate(mix);
     if (damageMode === "fleet") {
       damage = vehicles === null || invalidCount ? null : actualEvents === null ? estimate.direct :
         Math.round(estimate.direct * actualEvents / estimate.events);
@@ -126,6 +127,14 @@
     <div><label for="${id}">${label}</label>
       <div class="controls"><input id="${id}" inputmode="numeric" value="${value}" maxlength="${length}">${unit}</div>
     </div>`;
+  const figures = rows => `<dl class="skai-figures">${rows.map(([label, id]) =>
+    `<div><dt>${label}</dt><dd id="${id}"></dd></div>`).join("")}</dl>`;
+  const groupDetails = groups.map((group,i) => `
+    <details class="skai-group" id="group${i}">
+      <summary><span>${group.title}<small id="groupQty${i}"></small></span><strong>${decimal(group.per100)}</strong></summary>
+      ${figures([["Пробег на ТС в год","groupKm"+i],["Ущерб за одно ДТП","groupCost"+i],
+                 ["ДТП за год","groupCount"+i],["Ущерб за год","groupDamage"+i]])}
+    </details>`).join("");
   const template = document.createElement("template");
   template.innerHTML = `
     <section aria-labelledby="heading">
@@ -169,11 +178,15 @@
               <div id="damageSource">
                 <details id="unitDetails" class="adjust">
                   <summary class="link"><span id="unitLabel"></span></summary>
-                  ${field("unitDamage","Средний прямой ущерб на ТС за год","","₽",15)}
+                  ${field("unitDamage","Прямой ущерб на ТС в год","","₽",15)}
                   <button class="link" id="fromMix" hidden>Вернуть оценку по группам</button>
-                  <p class="hint">Пример расчёта по группам. Число ТС умножаем на частоту ДТП и средний ущерб за ДТП после страховых выплат.</p>
-                  <div class="hint" id="derivation"></div>
-                  <p class="hint">Введите свою оценку на ТС или сумму за весь парк выше.</p>
+                  <div class="skai-estimate" id="derivation">
+                    <div class="skai-estimate-title">ДТП на 100 ТС в год</div>
+                    <div class="skai-estimate-info">Значения для примера. Нажмите на группу, чтобы увидеть расчёт.</div>
+                    ${groupDetails}
+                    ${figures([["ДТП за год","fleetCount"],["ДТП на 100 ТС","fleetRate"],["Ущерб по группам","fleetDamage"]])}
+                    <div id="mixNote" class="skai-estimate-info"></div>
+                  </div>
                 </details>
                 <div id="manual" class="line" hidden>
                   <span class="hint">Сумма за весь парк</span>
@@ -196,14 +209,16 @@
             <label class="check"><input type="checkbox" id="useIndirect" checked>Простой и разбор ДТП</label>
             <div id="indirectInputs">
               ${field("indirectUnit", "Косвенный ущерб на одно ДТП",number.format(defaultIndirect),"₽",15)}
-              <p id="indirectNote" class="hint"></p>
+              ${figures([["ДТП за год","indirectCount"],["Косвенный ущерб за год","indirectTotal"]])}
               <p class="hint">В примере учтены ${model.downtimeDays} рабочих дней простоя по стоимости времени водителя и ${model.reviewHours} часов на разбор ДТП.</p>
             </div>
             <label class="check"><input type="checkbox" id="useSevere" checked>Риск тяжёлых ДТП</label>
             <div id="severeInputs">
               ${field("severeExtra","Дополнительный ущерб за случай",number.format(model.severeExtra),"₽",15)}
               ${field("severeKm","Пробег на одно тяжёлое ДТП",number.format(model.severeKm),"км",15)}
-              <p class="hint" id="severeNote"></p>
+              ${figures([["Пробег парка за год","annualKm"],["Интервал, лет","severeYears"],
+                         ["Тяжёлых ДТП в год","severeRate"],["Риск за год","severeTotal"]])}
+              <p class="hint">Пробег парка делим на пробег между тяжёлыми ДТП и умножаем на дополнительный ущерб.</p>
             </div>
             <p class="hint">Указывайте только суммы сверх уже учтённых убытков. Отключите статьи, если они уже вошли в ваши данные.</p>
           </details>
@@ -645,8 +660,9 @@
         if (byEvents && !el("events").value) el("events").removeAttribute("aria-invalid");
         if (byEvents && (!el("average").value || accidents === 0)) el("average").removeAttribute("aria-invalid");
         const invalidCount = stated && actualEvents === null;
+        const estimate = fleetEstimate(mix);
         const c = calculate({
-          vehicles, mix, damageMode, invalidCount,
+          vehicles, mix, estimate, damageMode, invalidCount,
           damage:damageMode === "total" ? read("damage", 1e14) : null,
           unitDamage:damageMode === "unit" ? read("unitDamage", 1e12) : null,
           useIndirect, actualEvents, indirectUnit:useIndirect ? read("indirectUnit",1e12) : null,
@@ -664,18 +680,29 @@
           text("unitLabel", damageBasis(c));
         }
         text("km", "Оценка годового пробега — " + decimal(c.distance) + " км.");
-        const expected = fleetEstimate(mix).events;
-        const scale = expected && actualEvents !== null ? actualEvents / expected : 1;
-        el("derivation").replaceChildren(...groups.flatMap((g,i) => {
-          if (!mix[i]) return [];
-          const part = document.createElement("p");
+        const available = !!vehicles && c.count !== null;
+        const scale = available ? c.count / estimate.events : 0;
+        groups.forEach((g,i) => {
+          el("group"+i).hidden = !mix[i];
           const events = mix[i] * g.per100 / 100 * scale;
-          const frequency = stated ? decimal(events) + " ДТП" : mix[i] + " × " + decimal(g.per100 / 100);
-          part.textContent = `${g.title} · ${decimal(g.mileage)} км на ТС · ${frequency} × ${money(g.accident_cost)} = ${money(events * g.accident_cost)}`;
-          return [part];
-        }));
-        text("indirectNote", (c.estimatedCount ? "По составу парка ожидается " : "Указано ") + decimal(c.count) + " ДТП за год.");
-        text("severeNote", "Оценку считаем по годовому пробегу парка — " + decimal(c.distance) + " км.");
+          text("groupQty"+i, decimal(mix[i]) + " ТС");
+          text("groupKm"+i, decimal(g.mileage) + " км");
+          text("groupCost"+i, money(g.accident_cost));
+          text("groupCount"+i, available ? decimal(events) : "—");
+          text("groupDamage"+i, available ? money(events * g.accident_cost) : "—");
+        });
+        text("fleetCount", decimal(c.count));
+        text("fleetRate", available ? ratio(c.count * 100 / vehicles) : "—");
+        text("fleetDamage", available ? money(estimate.direct * scale) : "—");
+        text("mixNote", (stated ? "Указанное число ДТП распределяем между группами с учётом их размера и частоты из примера." :
+          "Число ТС в группе умножаем на частоту и делим на 100. Дробное число ДТП — среднее за год.") +
+          (customUnit ? " Для расчёта используем вашу сумму на ТС. Группы показаны для сравнения." : ""));
+        text("indirectCount", decimal(c.count));
+        text("indirectTotal", money(c.indirect));
+        text("annualKm", c.distance === null ? "—" : decimal(c.distance) + " км");
+        text("severeYears", c.distance && c.severeKm ? ratio(c.severeKm / c.distance) : "—");
+        text("severeRate", c.distance && c.severeKm ? decimal(c.distance / c.severeKm) : "—");
+        text("severeTotal", money(c.severe));
         text("directValue", money(c.damage));
         text("indirectValue", useIndirect ? money(c.indirect) : "Выключен");
         text("severeValue", useSevere ? money(c.severe) : "Выключен");
