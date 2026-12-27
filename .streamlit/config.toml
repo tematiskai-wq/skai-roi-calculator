@@ -1,19 +1,24 @@
 [theme]
-primaryColor = "#155AD5"
+primaryColor = "#166EFF"
+baseRadius = "0.75rem"
 
 [theme.light]
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F0F5FD"
-textColor = "#16253F"
+backgroundColor = "#F1F5F9"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#111827"
 
 [theme.dark]
 primaryColor = "#78A9FF"
-backgroundColor = "#111A2A"
-secondaryBackgroundColor = "#1B2B44"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#1E293B"
 textColor = "#EBF1FA"
 
 [theme.light.sidebar]
-backgroundColor = "#FFFFFF"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#EBF1FA"
+primaryColor = "#5297FF"
+borderColor = "#364864"
 
 [theme.dark.sidebar]
-backgroundColor = "#111A2A"
+backgroundColor = "#0B1220"

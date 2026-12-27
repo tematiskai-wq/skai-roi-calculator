@@ -9,7 +9,9 @@ import math
 from contextlib import contextmanager
 from html import escape
 from pathlib import Path
-from report_pdf import build_report_pdf
+from report_pdf import build_report_pdf, build_quick_pdf
+from economics import VideoCase, dispatcher_budget, group_cases, normalized, scenarios
+from dashboard import CHECKS, SOURCES, fmt, headline, pct, pilot_program, priorities, quality, signed
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -33,7 +35,7 @@ html {
     position: sticky !important;
     top: 0 !important;
     z-index: 999999 !important;
-    background: light-dark(#FFFFFF, #111A2A) !important;
+    background: #0B1220 !important;
     height: auto !important;
     min-height: 75px !important;
     padding-top: 1rem !important;
@@ -78,7 +80,7 @@ img[data-testid="stLogo"] {
 
 .anchor-badge:hover {
     color: #FFFFFF !important;
-    background: #155AD5 !important;
+    background: #166EFF !important;
     transform: translateY(-1px) !important;
 }
 
@@ -112,14 +114,14 @@ img[data-testid="stLogo"] {
 
 /* Единая палитра и блоки расчёта */
 .stApp {
-    --skai-panel: light-dark(#F2F6FD, #17263D);
+    --skai-panel: light-dark(#FFFFFF, #17263D);
     --skai-tile: light-dark(#FFFFFF, #1C2E48);
-    --skai-accent-soft: light-dark(#E4EFFF, #223A60);
-    --skai-accent: light-dark(#155AD5, #9EC0FF);
-    --skai-muted: light-dark(#4A607C, #B0C0D9);
+    --skai-accent-soft: light-dark(#E9F1FF, #223A60);
+    --skai-accent: light-dark(#166EFF, #9EC0FF);
+    --skai-muted: light-dark(#50667F, #B0C0D9);
     --skai-rule: light-dark(#DAE6F7, #304766);
-    --skai-loss: light-dark(#A52C3D, #F7A5B0);
-    --skai-gain: light-dark(#126B40, #87DDB0);
+    --skai-loss: light-dark(#CB303C, #F7A5B0);
+    --skai-gain: light-dark(#007544, #87DDB0);
     --skai-risk: light-dark(#795600, #FFD36E);
     --skai-loss-fill: light-dark(#F9DAE0, #542F3B);
     --skai-gain-fill: light-dark(#D5EFDF, #234A3B);
@@ -452,8 +454,8 @@ table.skai-result-table {
 }
 .st-key-skai-wizard [data-testid="stBaseButton-primary"] {
     color: #fff;
-    background: #155AD5;
-    border-color: #155AD5;
+    background: #166EFF;
+    border-color: #166EFF;
 }
 .st-key-skai-wizard [data-testid="stBaseButton-primary"]:hover {
     background: #104AAF;
@@ -499,7 +501,7 @@ table.skai-result-table {
 }
 [data-testid="stVerticalBlock"][class*="st-key-skai-card-"] {
     background: rgba(66, 133, 244, 0.09);
-    background: light-dark(#F1F5FD, #252D3C);
+    background: light-dark(#EAF2FF, #252D3C);
     border-radius: 1.125rem;
     padding: clamp(0.95rem, 2vw, 1.5rem);
     gap: 1rem;
@@ -574,7 +576,8 @@ iframe[title="skai_nav_controller"] {
 # ==========================================
 # СПОСОБ 2: JS-ПЕРЕХВАТЧИК НАВИГАЦИИ (STREAMLIT CLOUD)
 # ==========================================
-components.html("""
+st.html(Path(__file__).with_name("assets") / "dashboard.css")
+navigation_html = """
 <script>
 (function() {
     function setupNav() {
@@ -612,7 +615,7 @@ components.html("""
                     
                     setTimeout(function() {
                         if (highlightBlock) {
-                            highlightBlock.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            highlightBlock.scrollIntoView({ behavior: 'smooth', block: targetEl.matches('h3') ? 'start' : 'center' });
                             highlightBlock.classList.remove('highlight-active');
                             void highlightBlock.offsetWidth;
                             highlightBlock.classList.add('highlight-active');
@@ -631,7 +634,11 @@ components.html("""
     setTimeout(setupNav, 500);
 })();
 </script>
-""", height=0, width=0)
+"""
+if hasattr(st, "iframe"):
+    st.iframe(navigation_html, height=1, tab_index=-1)
+else:
+    components.html(navigation_html, height=0, width=0)
 
 # Генератор векторного SVG-якоря
 def make_anchor_badge(target_id, tooltip="Смотреть методологию и расчет"):
@@ -697,6 +704,8 @@ MODULE_TARGET_PREFIXES = {
 available_modules = [*MODULE_TARGET_PREFIXES, "Сервис аналитики и реагирования"]
 
 money_defaults = {
+    "quick_damage": 9840000, "extra_capex": 0, "extra_opex": 0,
+    "pilot_before_damage": 0, "pilot_reference_damage": 0,
     "fuel_price": 65, "emp_salary": 100000, "downtime_loss_per_day": 0,
     "disp_salary": 80000, "fine_avg_cost": 500, "reserve_cost_per_month": 25000,
     "total_loss_cost": 2500000, "b_cap_False": 15000, "b_cap_True": 2500,
@@ -705,6 +714,10 @@ money_defaults = {
     "pilot_video_damage": 0, "pilot_control_damage": 0,
 }
 numeric_settings = {
+    "quick_qty": (int, 1, None), "quick_count": (int, 0, None),
+    "phase_delay": (int, 1, 120), "pilot_months": (int, 1, 120), "fuel_loss_pct": (int, 0, 100),
+    "pilot_before_km": (int, 0, None), "pilot_reference_km": (int, 0, None),
+    "pilot_before_accidents": (int, 0, None), "pilot_reference_accidents": (int, 0, None),
     "reserve_fleet_qty": (int, 1, None), "total_loss_freq_years": (float, 0.1, None),
     "disp_qty": (float, 0, None), "downtime_days": (int, 0, None),
     "fines_per_car_year": (int, 0, None), "insurance_start_month": (int, 1, None),
@@ -717,9 +730,14 @@ numeric_settings = {
     "pilot_video_accidents": (int, 0, None), "pilot_control_accidents": (int, 0, None),
     "pilot_confirmed_alerts": (int, 0, None), "pilot_false_alerts": (int, 0, None),
 }
+event_types = {"phone": "Телефон", "distraction": "Отвлечение внимания",
+               "fatigue": "Признаки усталости", "distance": "Опасное сближение"}
+for event in event_types:
+    for period in ("before", "video"):
+        numeric_settings[f"event_{event}_{period}"] = (int, 0, None)
 boolean_defaults = {
     "use_reserve_fleet": True,
-    "include_total_loss": True,
+    "include_total_loss": False,
     "video_include_hidden_losses": False,
 }
 for module in available_modules:
@@ -739,13 +757,16 @@ for name, preset in presets.items():
         boolean_defaults[f"{prefix}_target_{name}"] = prefix in ("b", "sd") or "Легк" not in name
 
 choice_settings = {"currency": (RUB, KZT), "has_gps_status": GPS_OPTIONS, "calc_mode": (DIRECT_MODE, TCO_MODE)}
+choice_settings["quick_group"] = tuple(presets)
+choice_settings.update({f"source_{key}": SOURCES for key in CHECKS})
 scenario = st.session_state.setdefault("scenario", {})
+st.session_state.setdefault("quick", True)
 
 
 def parse_config(payload):
     if not isinstance(payload, dict):
         raise ValueError("ожидается объект JSON")
-    if payload.get("version") == "1.5":
+    if payload.get("version") in ("1.5", "1.6"):
         if payload.get("money_currency", "RUB") != "RUB":
             raise ValueError("денежные значения в файле должны быть в RUB")
         fields = payload.get("settings")
@@ -779,7 +800,9 @@ def parse_config(payload):
     else:
         raise ValueError("неподдерживаемая версия конфигурации")
 
-    validated = {}
+    # Older files omitted the original defaults.
+    validated = ({"insurance_discount": 20, "include_total_loss": True, "v_eff_acc": 80}
+                 if payload.get("version") != "1.6" else {})
     for key, value in fields.items():
         if key in boolean_defaults:
             if type(value) is not bool:
@@ -802,7 +825,10 @@ def parse_config(payload):
 
 def remember_widget(setting, widget_key, rate):
     value = st.session_state[widget_key]
-    st.session_state["scenario"][setting] = value / rate if setting in money_defaults else value
+    if value is None:
+        scenario.pop(setting, None)
+    else:
+        scenario[setting] = value / rate if setting in money_defaults else value
 
 
 def scenario_widget(render, label, setting, default=None, **options):
@@ -823,10 +849,6 @@ def scenario_widget(render, label, setting, default=None, **options):
         return value
     st.session_state[widget_key] = value
     return render(label, key=widget_key, on_change=remember_widget, args=(setting, widget_key, rate), **options)
-
-
-def fmt(val):
-    return f"{val:,.0f}".replace(",", " ")
 
 
 WIZARD_STEPS = (
@@ -871,6 +893,7 @@ class WizardStep:
             self.container.caption(text)
 
 
+st.sidebar.caption("Экономика автопарка")
 st.sidebar.header("Сценарий")
 with st.sidebar.expander("Сохранение и загрузка параметров", expanded=False):
     uploaded_config = st.file_uploader("Загрузить файл конфигурации (.json)", type=["json"], key="fleet_config_uploader")
@@ -880,19 +903,23 @@ with st.sidebar.expander("Сохранение и загрузка параме�
         file_bytes = uploaded_config.getvalue()
         if st.session_state.get("last_loaded_config") != file_bytes:
             try:
-                loaded = parse_config(json.loads(file_bytes.decode("utf-8")))
+                payload = json.loads(file_bytes.decode("utf-8-sig"))
+                loaded = parse_config(payload)
             except (ValueError, TypeError, AttributeError, OverflowError) as exc:
                 st.error(f"Ошибка чтения файла: {exc}")
             else:
                 scenario.clear()
                 scenario.update(loaded)
                 st.session_state["last_loaded_config"] = file_bytes
-                if not st.session_state["direct_calculator"] and st.session_state["wizard_step"] < RESULT_STEP:
+                st.session_state["quick"] = payload.get("view") == "quick"
+                if st.session_state["quick"]:
+                    st.success("Экспресс-расчёт загружен.")
+                elif not st.session_state["direct_calculator"] and st.session_state["wizard_step"] < RESULT_STEP:
                     st.session_state["wizard_step"] = 0
                     st.success("Сценарий загружен. Проверьте данные в мастере.")
                 else:
                     st.success("Сценарий загружен. Проверьте параметры в боковой панели.")
-    export_payload = {"version": "1.5", "money_currency": "RUB", "settings": scenario.copy()}
+    export_payload = {"version": "1.6", "view": "quick" if st.session_state["quick"] else "detail", "money_currency": "RUB", "settings": scenario.copy()}
     st.download_button(
         label="Скачать сценарий (.json)",
         data=json.dumps(export_payload, ensure_ascii=False, indent=2, allow_nan=False),
@@ -901,23 +928,101 @@ with st.sidebar.expander("Сохранение и загрузка параме�
         width="stretch",
     )
 
+def navigate(step, *, quick=False):
+    st.session_state.update(quick=quick, wizard_step=step, direct_calculator=step == RESULT_STEP)
+    st.rerun()
+
+
+def quick_view():
+    st.sidebar.button("Экспресс-диагностика", type="primary", icon=":material/speed:", width="stretch")
+    if st.sidebar.button("Мастер · 5 шагов", icon=":material/checklist:", width="stretch"):
+        navigate(0)
+    if st.sidebar.button("Подробный расчёт", icon=":material/monitoring:", width="stretch"):
+        navigate(RESULT_STEP)
+    title, download = st.columns([3, 1], vertical_alignment="center")
+    title.title("Окупится ли видеоаналитика?")
+    export = download.container(horizontal=True, horizontal_alignment="right")
+    st.caption("Экспресс-диагностика · Только прямой ущерб за 12 месяцев. Сначала показан пример, замените его данными парка.")
+    inputs, results = st.columns([1, 1.9], gap="medium")
+    card = inputs.container(key="skai-card-quick")
+    currency = scenario_widget(card.radio, "Валюта", "currency", horizontal=True)
+    unit = currency[0]
+    qty = scenario_widget(card.number_input, "Машин в расчёте", "quick_qty", 40, min_value=1)
+    damage = scenario_widget(card.number_input, f"Ущерб за вычетом страховки, {unit}", "quick_damage", step=10000.0, format="%.0f")
+    share = scenario_widget(card.slider, "Доля ущерба по вине водителей, %", "driver_fault_pct", 70, min_value=0, max_value=100)
+    months = scenario_widget(card.number_input, "Горизонт, мес.", "video_horizon", 36, min_value=1, max_value=120)
+    with card.expander("Тариф и сценарии"):
+        initial = scenario_widget(st.number_input, f"Оборудование и монтаж на ТС, {unit}", "v_cap", step=1000.0)
+        monthly = scenario_widget(st.number_input, f"Абонплата на ТС в месяц, {unit}", "v_op", step=100.0)
+        base = scenario_widget(st.slider, "Базовое снижение, %", "v_eff_acc", 40, min_value=0, max_value=100)
+        spread = scenario_widget(st.slider, "Отклонение, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100)
+    case = VideoCase(qty, damage * share / 100, qty * initial, qty * monthly, months)
+    cases = scenarios(base / 100, spread / 100)
+    export.download_button("Скачать PDF", data=build_quick_pdf(case, cases, unit, damage, share, pct(case.threshold)),
+                           file_name="SKAI-express.pdf", mime="application/pdf", on_click="ignore",
+                           icon=":material/download:", key="quick_pdf")
+    with results:
+        headline(results, case, cases, unit)
+        st.write(f"При снижении на 10% экономия до затрат составит **{fmt(case.annual_exposure * .1)} {unit} в год**.")
+        st.caption("Для аудита запросите выплаты страховщика, причины ДТП, пробег по группам и смету монтажа.")
+    st.subheader("Уточнить расчёт по группам")
+    st.caption("Выберите группу и укажите число ДТП за тот же год. Сумму ущерба разделим на число ДТП. "
+               "Перенос заменит подробный расчёт. Проверьте пробег и расходы в новой модели. Сохраните прежний сценарий в JSON, если он нужен.")
+    a, b = st.columns(2)
+    group = scenario_widget(a.selectbox, "Группа транспорта", "quick_group")
+    count = scenario_widget(b.number_input, "Число ДТП за год", "quick_count", None, min_value=0, step=1,
+                            placeholder="Укажите число ДТП")
+    if st.button("Перенести в подробный расчёт", type="primary"):
+        if count is None or (not count and damage):
+            st.warning("Для переноса нужен фактический показатель ДТП. При положительном ущербе он должен быть больше нуля.")
+        else:
+            keep = {"currency", "driver_fault_pct", "video_horizon", "v_eff_acc", "video_sensitivity_pp", "v_cap", "v_op"}
+            values = {k: v for k, v in scenario.items() if k.startswith("quick_") or k in keep}
+            values.update({f"qty_input_{name}": qty if name == group else 0 for name in presets})
+            values.update({f"va_target_{name}": name == group for name in presets})
+            values.update({f"acc_{group}": float(count), f"acost_{group}": scenario.get("quick_damage", money_defaults["quick_damage"]) / count if count else 0,
+                           "insurance_discount": 0, "include_total_loss": False, "module_Базовый Мониторинг": False,
+                           "use_reserve_fleet": False, "fuel_loss_pct": 0, "disp_qty": 0.,
+                           "fines_per_car_year": 0, "downtime_days": 0})
+            for key in ("fleet", "damage", "fault", "costs"):
+                values[f"source_{key}"] = "Уточнить"
+            scenario.clear()
+            scenario.update(values)
+            navigate(RESULT_STEP)
+    st.divider()
+    st.caption("Или откройте текущую модель без переноса. Валюта, доля ущерба, тариф, горизонт и сценарии общие.")
+    a, b = st.columns(2)
+    if a.button("Пройти мастер", width="stretch"):
+        navigate(0)
+    if b.button("Пропустить мастер и открыть калькулятор", key="wizard_skip", width="stretch"):
+        navigate(RESULT_STEP)
+
+
+if st.session_state["quick"]:
+    quick_view()
+    st.stop()
+if st.sidebar.button("Экспресс-диагностика", icon=":material/speed:", width="stretch"):
+    navigate(0, quick=True)
+
 active_step = st.session_state["wizard_step"]
 direct_calculator = st.session_state["direct_calculator"]
 in_wizard = not direct_calculator and active_step < RESULT_STEP
 main = st.container(key="skai-wizard") if in_wizard else st
 if in_wizard:
-    main.title("Платформа SKAI: Калькулятор TCO и ROI")
+    main.title("Данные автопарка")
     step_containers = [main if index == active_step else None for index in range(RESULT_STEP)]
 else:
     title_col, pdf_col = st.columns([3, 1], vertical_alignment="center")
-    title_col.title("Платформа SKAI: Калькулятор TCO и ROI")
+    title_col.title("Экономика автопарка")
     pdf_download = pdf_col.container(horizontal=True, horizontal_alignment="right").empty()
     step_containers = [
         st.sidebar.expander(title, expanded=index == 0, key=f"skai-sidebar-{index}")
         for index, (title, _) in enumerate(WIZARD_STEPS)
     ]
-    st.caption("Меняйте параметры в боковой панели. Результаты пересчитываются автоматически.")
-    if st.button("Пройти мастер" if direct_calculator else "Пройти мастер заново",
+    st.caption("Параметры находятся в боковой панели. Начальные значения — пример расчёта.")
+    actions = st.container(horizontal=True)
+    actions.markdown('[Потери](#losses) · [Оснащение](#groups) · [Экономика](#project) · [Аудит](#audit) · [Пилот](#pilot)')
+    if actions.button("Пройти мастер" if direct_calculator else "Пройти мастер заново",
                  key="wizard_resume" if direct_calculator else "wizard_edit"):
         st.session_state["direct_calculator"] = False
         st.session_state["wizard_step"] = 0
@@ -951,6 +1056,8 @@ curr_symbol = "₸" if currency_choice == KZT else "₽"
 with operations_step.section("Стоимость топлива", "fuel"):
     fuel_price = operations_step.input("number_input", f"Цена топлива, {curr_symbol}/л", "fuel_price", required=True, step=1.0,
                                        help="Используйте среднюю цену за тот же период, что и данные о пробеге. Цена напрямую влияет на прогноз экономии ГСМ.")
+    fuel_loss = operations_step.input("slider", "Оценка потерь топлива, % расходов", "fuel_loss_pct", 12,
+                                      min_value=0, max_value=100, help="Для картины потерь. Не добавляется к экономии модулей.") / 100
 fleet_quantities = {}
 custom_fleet_params = {}
 with fleet_step.section("Количество ТС по категориям", "fleet-count"):
@@ -1000,9 +1107,9 @@ with fleet_step.section("Дополнительно · Оснащение пар
     ) == GPS_OPTIONS[1]
 
 with risk_step.section("Дополнительно · Предотвратимые и тяжёлые ДТП", "risk-assumptions"):
-    driver_fault_slider = risk_step.input("slider", "Доля ДТП по вине водителей компании, %", "driver_fault_pct", 70,
-                                          min_value=0, max_value=100, step=5,
-                                          help="Данные разбора ДТП уточняют долю аварий, на которую может повлиять видеоаналитика. Значение по умолчанию — 70%.")
+    driver_fault_slider = risk_step.input("slider", "Доля ущерба по вине водителей компании, %", "driver_fault_pct", 70,
+                                          min_value=0, max_value=100, step=1,
+                                          help="Используйте долю суммы ущерба, а не количества ДТП. Для оценки числа предотвращённых ДТП предполагается одинаковая средняя тяжесть.")
     fault_ratio = driver_fault_slider / 100
     total_loss_cost = 0.0
     total_loss_freq_years = scenario.get("total_loss_freq_years", 2.5)
@@ -1017,6 +1124,10 @@ with risk_step.section("Дополнительно · Предотвратимы
 with tco_step.section("Режим прогноза", "tco-mode"):
     calc_mode = tco_step.input("radio", "Модель расчёта", "calc_mode", required=True,
                                help="Полный TCO включает простой, ФОТ и штрафы. Прямой режим подходит, если вы хотите оценить эффект без этих допущений.")
+with tco_step.section("Другие затраты проекта", "additional"):
+    extra_capex = tco_step.input("number_input", f"Дополнительно на старте, {curr_symbol}", "extra_capex", step=1000.0)
+    extra_opex = tco_step.input("number_input", f"Дополнительно в месяц, {curr_symbol}", "extra_opex", step=100.0)
+    tco_step.caption("Только общие расходы сверх тарифов. Для сравнения с видео и без него они остаются в обоих вариантах.")
 with tco_step.section("Дополнительно · Водители, диспетчеризация и штрафы", "tco-personnel"):
     emp_salary = tco_step.input("number_input", f"ФОТ на одного водителя в месяц, {curr_symbol}", "emp_salary", step=5000.0,
                                 help="Уточняет расходы на персонал за дни простоя после ДТП.")
@@ -1033,7 +1144,10 @@ with tco_step.section("Дополнительно · Водители, дисп�
                                         help="Фактическая частота штрафов уточняет эффект базового мониторинга в режиме полного TCO.")
     fine_avg_cost = tco_step.input("number_input", f"Средняя стоимость штрафа, {curr_symbol}", "fine_avg_cost",
                                   step=100.0, help="Фактическая сумма уточняет денежную экономию от предотвращённых штрафов.")
-    manager_hourly_rate = disp_salary / 168
+    manager_hourly_rate, unallocated_payroll = dispatcher_budget(
+        disp_salary, disp_qty, sum(cp["accidents_year"] for cp in custom_fleet_params.values()),
+        fines_per_car_year * total_fleet_size,
+    )
     time_manager_accident = 8
     time_manager_fine = 0.5
 
@@ -1049,7 +1163,7 @@ with tco_step.section("Дополнительно · Резервный парк
                                                help="Амортизация, налоги, страхование и обслуживание уточняют базовый TCO парка.")
 
 with tco_step.section("Дополнительно · Страховая скидка", "tco-insurance"):
-    insurance_discount = tco_step.input("slider", "Скидка на КАСКО и ОСАГО, %", "insurance_discount", 20, min_value=0, max_value=40,
+    insurance_discount = tco_step.input("slider", "Скидка на КАСКО и ОСАГО, %", "insurance_discount", 0, min_value=0, max_value=40,
                                          step=5, help="Для консервативного прогноза укажите 0, если страховщик ещё не подтвердил скидку.") / 100
     insurance_start_month = tco_step.input("number_input", "Первый месяц действия скидки", "insurance_start_month", 13, min_value=1,
                                             step=1, help="Дата пролонгации уточняет денежный поток и срок окупаемости. По умолчанию — 13-й месяц.")
@@ -1160,8 +1274,9 @@ with modules_step.section("Модуль: Видеоаналитика", "module-
         modules_step.caption("Параметры используются для сравнения сценариев в блоке оценки видеоаналитики.")
     capex = modules_step.input("number_input", f"Оборудование на 1 ТС ({curr_symbol})", "v_cap", required=video_name in selected_modules, step=5000.0)
     opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "v_op", required=video_name in selected_modules, step=100.0)
-    acc_eff = modules_step.input("slider", "Снижение аварийности со SKAI (%)", "v_eff_acc", 80, min_value=0, max_value=100,
-                                 step=5, help="Процент относится к ДТП, на которые модуль может повлиять. Подставьте оценку из своего пилота, если данных достаточно.") / 100
+    acc_eff = modules_step.input("slider", "Сценарное снижение потерь от ДТП (%)", "v_eff_acc", 40, min_value=0, max_value=100,
+                                 step=1, help="Процент относится к ДТП, на которые модуль может повлиять. Подставьте оценку из своего пилота, если данных достаточно.") / 100
+    unit_capex, unit_opex = capex, opex
     groups, count = module_targets(video_name)
     video_settings = {"capex": capex * count, "opex": opex * count, "acc_eff": acc_eff, "groups": groups}
 if video_name in selected_modules:
@@ -1200,7 +1315,7 @@ if "Сервис аналитики и реагирования" in selected_mod
         opex = modules_step.input("number_input", f"АП на 1 ТС/мес ({curr_symbol})", "s_op", required=True, step=100.0)
         eff_disp = modules_step.input("slider", "Сокращение затрат на ФОТ диспетчеров (%)", "s_eff_disp", 60, min_value=0, max_value=100, step=5,
                                        help="Укажите ожидаемую долю реально высвобождаемых затрат. Эффект входит в полный TCO.") / 100
-        disp_saving = total_disp_fot_before * eff_disp
+        disp_saving = unallocated_payroll * eff_disp
         modules_raw["Сервис аналитики и реагирования"] = {
             "capex": capex, "opex": opex * total_fleet_size, "tco": disp_saving, "groups": list(group_metrics),
         }
@@ -1235,6 +1350,8 @@ modules_payload = {
            "tco": raw.get("tco", 0.0), "insurance": 0.0}
     for name, raw in modules_raw.items()
 }
+if extra_capex or extra_opex:
+    modules_payload["Общие расходы проекта"] = dict(capex=extra_capex, opex=extra_opex, direct=0, tco=0, insurance=0)
 
 # Каждый следующий модуль применяет процент к остатку расходов той же группы.
 for group, metrics in group_metrics.items():
@@ -1280,7 +1397,7 @@ if video_name in selected_modules:
 # ==========================================
 # 6. РЕНДЕРИНГ ИНТЕРФЕЙСА И РАСЧЕТ МЕТРИК
 # ==========================================
-CHART_COLORS = ("#155AD5", "#117F9B", "#6878C4", "#466490", "#268CC5")
+CHART_COLORS = ("#166EFF", "#117F9B", "#6878C4", "#466490", "#268CC5")
 CHART_LOSS_COLOR = "#B53A50"
 CHART_GAIN_COLOR = "#25835A"
 CHART_RISK_COLOR = "#B78209"
@@ -1289,7 +1406,7 @@ CHART_REFERENCE_COLOR = "#738BA8"
 
 def result_section(key, title):
     section = st.container(key=f"skai-result-{key}")
-    section.subheader(title)
+    section.subheader(title, anchor={"fleet":"losses", "priority":"groups"}.get(key, key))
     return section
 
 
@@ -1327,9 +1444,13 @@ def render_result_table(section, table, label):
     )
 
 
-project_section = result_section("project", "Экономические показатели проекта")
-fleet_section = result_section("fleet", "Состав парка и базовые риски")
+overview = result_section("overview", "Окупится ли видеоаналитика?")
+fleet_section = result_section("fleet", "Потери и состав парка")
+priority_section = result_section("priority", "С каких машин начать")
+project_section = result_section("project", "Экономика всего проекта")
 video_section = result_section("video", "Оценка эффекта видеоаналитики")
+audit_section = result_section("audit", "Что проверить на аудите")
+plan_section = result_section("pilot", "Программа пилота")
 cost_section = result_section("cost", "Затраты и риск ДТП")
 payback_section = result_section("payback", "Динамика окупаемости")
 monthly_section = result_section("monthly", "Затраты и эффект по месяцам")
@@ -1374,7 +1495,7 @@ render_tiles(
     fleet_section,
     result_tile(
         "Прямой ущерб от ДТП", f"≈ {fmt(total_direct_accident_damage_before)} {curr_symbol}/год",
-        note=f"{total_accidents_year:.1f} ДТП в год. Доля ДТП по вине водителей парка: {fault_ratio:.0%}.",
+        note=f"{total_accidents_year:.1f} ДТП в год. Доля ущерба по вине водителей парка: {fault_ratio:.0%}.",
         anchor="just-accidents", status="loss" if total_direct_accident_damage_before > 0 else None,
     ),
     result_tile(
@@ -1382,8 +1503,8 @@ render_tiles(
         note=f"Подменных ТС: {reserve_fleet_qty}.", anchor="just-reserve",
     ),
     result_tile(
-        "Потери ГСМ из-за простоя и нецелевого пробега", f"≈ {fmt(total_fuel_before * 12 * 0.12)} {curr_symbol}/год",
-        note="Оценка по допущению о доле потерь 12%.", anchor="just-fuel",
+        "Потери ГСМ из-за простоя и нецелевого пробега", f"≈ {fmt(total_fuel_before * 12 * fuel_loss)} {curr_symbol}/год",
+        note=f"Сценарное допущение — {fuel_loss:.0%} расходов.", anchor="just-fuel",
         status="loss" if total_fuel_before > 0 else None,
     ),
     result_tile(
@@ -1429,7 +1550,7 @@ def calculate_payback(capex, net_before_insurance, insurance):
 
 payback_period = calculate_payback(total_capex, net_before_discount, total_insurance_saving)
 
-horizon = 36
+horizon = scenario.get("video_horizon", 36)
 project_cost = total_capex + total_opex_monthly * horizon
 project_net = accumulated_savings(horizon, total_monthly_saving, total_insurance_saving) - project_cost
 roi = project_net / project_cost * 100 if project_cost > 0 else None
@@ -1489,7 +1610,7 @@ pilot_rows = []
 
 with comparison_tab:
     st.caption("Выберите группы ТС, стоимость и базовую эффективность в разделе «Модули».")
-    horizon_col, sensitivity_col = st.columns(2, gap="medium")
+    horizon_col, sensitivity_col = overview.columns(2)
     video_horizon = scenario_widget(
         horizon_col.number_input, "Горизонт оценки, мес.", "video_horizon", 36, min_value=1, max_value=120, step=1,
         help="Период, за который складываются экономия и затраты. Этот же период используется для расчёта порога окупаемости.",
@@ -1530,6 +1651,12 @@ with comparison_tab:
             video_horizon, project_video_monthly * base_eff, insurance_saving
         ) - video_cost
 
+    video_case = VideoCase(sum(fleet_quantities[g] for g in video_groups), direct_at_full_efficiency,
+                           video_capex, video_opex, horizon)
+    cases = scenarios(base_eff, sensitivity)
+    headline(overview, video_case, cases, curr_symbol, scoring=bool(set(scoring_groups) & set(video_groups)))
+    if video_groups and video_name not in selected_modules:
+        overview.info("Видеоаналитика рассматривается отдельно. Её затраты и экономия не входят в выбранный проект.")
     if not video_groups:
         st.info("Выберите хотя бы одну группу с ненулевым количеством ТС.")
     else:
@@ -1542,11 +1669,6 @@ with comparison_tab:
                 f"В базовом сценарии экономия на скрытых потерях от ДТП составляет "
                 f"{fmt(hidden_monthly_saving * base_eff)} {curr_symbol}/мес."
             )
-        cases = (
-            ("Консервативный", max(0.0, base_eff - sensitivity)),
-            ("Базовый", base_eff),
-            ("Оптимистичный", min(1.0, base_eff + sensitivity)),
-        )
         project_column = f"Эффект проекта за {video_horizon} мес., {curr_symbol}"
         change_column = f"Вклад видеоаналитики за {video_horizon} мес., {curr_symbol}"
         comparison_rows = [{
@@ -1639,7 +1761,7 @@ with comparison_tab:
 
 with threshold_tab:
     st.caption(
-        f"Горизонт оценки из раздела «Сравнение сценариев» — {video_horizon} мес. "
+        f"Горизонт оценки проекта — {video_horizon} мес. "
         "Порог рассчитан по прямому ущербу от ДТП, без скидки на страхование, простоев и риска «Тотал»."
     )
     if not video_groups:
@@ -1693,9 +1815,32 @@ with pilot_tab:
                 help="Сумма прямых расходов парка по этим ДТП, например на ремонт и франшизы. Вводите сумму за период по всей группе.",
             )
             if distance > 0:
-                pilot_rates[key] = (accidents / distance * 1_000_000, damage / distance * 1_000_000)
+                pilot_rates[key] = normalized(distance, accidents, damage)
 
-    if len(pilot_rates) == 2:
+    with st.expander("До пилота · данные обеих групп"):
+        st.caption("Используйте сопоставимый период до установки. Введите и нулевые значения, если ДТП не было.")
+        for key, label, col in zip(("before", "reference"), ("Будущая группа видео", "Контроль до пилота"), st.columns(2)):
+            col.write(label)
+            distance = scenario_widget(col.number_input, "Пробег до, км", f"pilot_{key}_km", 0, min_value=0, step=1000)
+            count = scenario_widget(col.number_input, "ДТП до", f"pilot_{key}_accidents", 0, min_value=0)
+            damage = scenario_widget(col.number_input, f"Ущерб до, {curr_symbol}", f"pilot_{key}_damage", step=1000.0)
+            if distance:
+                pilot_rates[key] = normalized(distance, count, damage)
+    pilot_changes = []
+    if len(pilot_rates) == 4:
+        for i, label in enumerate(("ДТП", f"Ущерб, {curr_symbol}")):
+            before, after, control_before, control_after = (pilot_rates[k][i] for k in ("before", "video", "reference", "control"))
+            change = (after - before) - (control_after - control_before)
+            pilot_changes.append(f"{label} на 1 млн км. Пилот {before:,.2f} → {after:,.2f}, контроль "
+                                 f"{control_before:,.2f} → {control_after:,.2f}. Разность изменений {change:+,.2f}.".replace(",", " "))
+            st.write(pilot_changes[-1])
+        st.caption("Отрицательная разность означает относительное улучшение. Это наблюдение, причинная связь не установлена.")
+    if len(pilot_rates) < 4 or any(rate[0] == 0 for rate in pilot_rates.values()):
+        st.warning("Недостаточно данных для вывода об устойчивом снижении. Проверьте все четыре периода и расширьте наблюдение.")
+    else:
+        st.caption("Сравнение описательное. Для вывода о значимости нужны разброс ущерба и анализ сопоставимости групп.")
+
+    if "video" in pilot_rates and "control" in pilot_rates:
         for index, (indicator, formatter) in enumerate((
             ("ДТП на 1 млн км", lambda value: f"{value:.2f}"),
             (f"Прямой ущерб на 1 млн км, {curr_symbol}", fmt),
@@ -1741,6 +1886,23 @@ with pilot_tab:
             "Доля ложных среди проверенных предупреждений", f"{false_alerts / reviewed_alerts:.1%}",
             help="Число ложных срабатываний делится на сумму подтверждённых и ложных. Учитываются только проверенные предупреждения.",
         )
+
+    with st.expander("Опережающие показатели на 1 млн км"):
+        st.caption("Только подтверждённые события. Используйте сопоставимые методы регистрации и пробеги группы видео до и после. Неизвестные значения оставьте пустыми.")
+        for event, label in event_types.items():
+            a, b = st.columns(2)
+            before = scenario_widget(a.number_input, label + " · до", f"event_{event}_before", None, min_value=0)
+            after = scenario_widget(b.number_input, label + " · после", f"event_{event}_video", None, min_value=0)
+            if before is not None and after is not None:
+                if "before" in pilot_rates and "video" in pilot_rates:
+                    start = before * 1e6 / scenario["pilot_before_km"]
+                    end = after * 1e6 / scenario["pilot_video_km"]
+                    line = f"{label} на 1 млн км — {start:.1f} → {end:.1f}."
+                    pilot_changes.append(line)
+                    st.write(line)
+                else:
+                    st.caption("Укажите пробеги до и после пилота.")
+        st.caption("Изменения событий не переводятся в предотвращённые ДТП или денежную экономию.")
 
     with st.expander("Пример расчёта результатов пилота"):
         st.markdown("""
@@ -1815,8 +1977,8 @@ tco_table_data = [
     [f"Затраты на страхование (КАСКО и ОСАГО), скидка с {insurance_start_month}-го мес.", fmt(total_insurance_before), fmt(savings_by_cat["insurance"]), "Прямой эффект", "meth-insurance"],
     ["Защита от риска Тотал (тяжелых ДТП)", fmt(total_loss_monthly_risk), fmt(savings_by_cat["total_loss"]), "Прямой эффект", "meth-totalloss"],
     ["Содержание резервного автопарка", fmt(total_reserve_cost_monthly_before), fmt(0), "Косвенный (TCO)", "meth-reserve"],
-    ["Потери от простоя персонала при ДТП", fmt((total_tco_accident_damage_before - total_direct_accident_damage_before) / 12), fmt(savings_by_cat["acc_tco"] if is_tco else 0), "Косвенный (TCO)", "meth-downtime"],
-    ["Расходы на собственный штат диспетчеров (ФОТ)", fmt(total_disp_fot_before), fmt(savings_by_cat["disp"] if is_tco else 0), "Косвенный (TCO)", "meth-disp"],
+    ["Простой и разбор ДТП", fmt((total_tco_accident_damage_before - total_direct_accident_damage_before) / 12), fmt(savings_by_cat["acc_tco"] if is_tco else 0), "Косвенный (TCO)", "meth-downtime"],
+    ["ФОТ диспетчеров сверх разбора ДТП и штрафов", fmt(unallocated_payroll), fmt(savings_by_cat["disp"] if is_tco else 0), "Косвенный (TCO)", "meth-disp"],
     ["Администрирование и оплата штрафов бэк-офисом", fmt(total_fines_loss_before), fmt(savings_by_cat["fines"] if is_tco else 0), "Косвенный (TCO)", "meth-fines"]
 ]
 
@@ -1948,6 +2110,65 @@ if total_savings_by_module:
     fig_effects.add_vline(x=0, line_color=CHART_REFERENCE_COLOR)
     payback_section.plotly_chart(fig_effects, width="stretch")
 
+# Keep the descriptive loss inventory separate from cash flows and risk estimates.
+downtime = total_accidents_year * downtime_days * (employee_daily_cost + downtime_daily_loss)
+loss_items = {
+    "Прямой ущерб от ДТП": total_direct_accident_damage_before,
+    "Простой и оплата водителей": downtime,
+    "Разбор ДТП": total_accidents_year * time_manager_accident * manager_hourly_rate,
+    "Оценка потерь топлива": total_fuel_before * 12 * fuel_loss,
+    "Содержание резерва": total_reserve_cost_monthly_before * 12,
+    "Штрафы и обработка": total_fines_loss_before * 12,
+}
+loss_total = sum(loss_items.values())
+largest = max(loss_items, key=loss_items.get)
+fleet_section.markdown("#### Структура потерь и связанных расходов")
+fleet_section.caption("Годовая оценка, включая скрытые затраты. Содержание резерва показано как расход. "
+                      "Риск тяжёлых ДТП считается отдельно. Итог не равен доступной экономии.")
+render_tiles(fleet_section,
+             result_tile("За год", f"{fmt(loss_total)} {curr_symbol}"),
+             result_tile("На одну машину в год", f"{fmt(loss_total / total_fleet_size)} {curr_symbol}"),
+             result_tile("Скрытые потери от ДТП", f"{fmt(total_tco_accident_damage_before - total_direct_accident_damage_before)} {curr_symbol}"))
+fleet_section.dataframe([
+    {"Статья": label, f"За год, {curr_symbol}": fmt(value), "Доля": value / loss_total if loss_total else 0}
+    for label, value in sorted(loss_items.items(), key=lambda item: -item[1])
+], column_config={"Доля": st.column_config.ProgressColumn(min_value=0., max_value=1., format="percent")},
+    hide_index=True, width="stretch")
+if savings_by_cat["fuel"] > total_fuel_before * fuel_loss:
+    fleet_section.warning("Прогноз экономии топлива выше оценки потерь ГСМ. Сверьте расход и проценты модулей.")
+equipped = {group for module in modules_raw.values() for group in module["groups"]}
+equipped_count = sum(fleet_quantities[group] for group in equipped)
+gross = accumulated_savings(horizon, total_monthly_saving, total_insurance_saving)
+render_tiles(project_section,
+             result_tile(f"Валовая экономия за {horizon} мес.", f"{fmt(gross)} {curr_symbol}"),
+             result_tile("Совокупные затраты", f"{fmt(project_cost)} {curr_symbol}"),
+             result_tile("Чистый эффект на оснащённое ТС",
+                         f"{signed(project_net / equipped_count)} {curr_symbol}" if equipped_count else "Н/Д",
+                         note=f"В проекте {equipped_count} ТС без повторов.", status=outcome_status(project_net)))
+groups_ranked = group_cases(custom_fleet_params, fault_ratio, scoring, unit_capex, unit_opex, horizon, base_eff)
+decision, rollout_rows = priorities(priority_section, groups_ranked, video_groups, base_eff, curr_symbol, scenario_widget)
+checks, sources = quality(audit_section, scenario_widget)
+driver = max(savings_by_cat, key=lambda key: savings_by_cat[key] * (
+    max(0, horizon - months_before_discount) if key == "insurance" else
+    0 if not is_tco and key in ("disp", "fines", "acc_tco") else horizon))
+effect_labels = {"fuel": "топливо", "maint": "обслуживание", "acc_direct": "прямой ущерб",
+                 "acc_tco": "скрытые потери", "disp": "диспетчеризация", "fines": "штрафы",
+                 "total_loss": "риск тяжёлых ДТП", "insurance": "страховая скидка"}
+advice = [decision]
+if loss_total:
+    advice.append(f"Крупнейшая статья — «{largest}», {fmt(loss_items[largest])} {curr_symbol} в год.")
+if gross > 0:
+    advice.append(f"Основной источник экономии проекта — {effect_labels[driver]}. Проверьте сумму и достижимость снижения.")
+if video_groups:
+    advice.append(f"Изменение эффективности видео на 1 п. п. меняет прямой эффект за {horizon} мес. "
+                  f"на {fmt(direct_at_full_efficiency * horizon / 1200)} {curr_symbol}.")
+if project_net < 0:
+    advice.append(f"Проект не окупается за {horizon} мес. До покрытия затрат не хватает {fmt(-project_net)} {curr_symbol}.")
+for item in advice + checks:
+    audit_section.write("• " + item)
+pilot_plan = pilot_program(plan_section, groups_ranked, curr_symbol, scenario_widget)
+plan_section.caption("Введите наблюдения в разделе «Оценка эффекта видеоаналитики» на вкладке «Результаты пилота».")
+
 payback_value = f"{payback_period:.1f} мес." if math.isfinite(payback_period) else "Проект не окупается"
 if project_net > 0:
     report_conclusion = f"К {horizon}-му месяцу накопленная экономия превышает затраты на {fmt(project_net)} {curr_symbol}."
@@ -1958,9 +2179,10 @@ else:
 
 report_assumptions = [
     f"База по ГСМ — пробег парка, расход на 100 км и цена {fuel_price:,.2f} {curr_symbol}/л. "
-    f"Доля ДТП по вине водителей парка — {fault_ratio:.0%}. Эффект безопасности зависит от охвата модулей и оставшегося предотвратимого риска.",
+    f"Доля ущерба по вине водителей парка — {fault_ratio:.0%}. Эффект безопасности зависит от охвата модулей и оставшегося предотвратимого риска.",
     "Чистая экономия — валовая экономия за вычетом ежемесячных расходов. Окупаемость наступает, когда накопленная чистая экономия покрывает стартовые вложения. "
-    "ROI за 36 месяцев — накопленный эффект, делённый на сумму стартовых вложений и ежемесячных расходов за этот период.",
+    f"ROI за {horizon} мес. — накопленный эффект, делённый на сумму стартовых вложений и ежемесячных расходов за этот период.",
+    "Оценка потерь включает прямой ущерб, простой, разбор ДТП, потери топлива, резерв и штрафы. Отдельный риск тяжёлых ДТП в эту сумму не входит.",
     "Риск ДТП на 100 км получен делением соответствующих затрат от ДТП на пробег парка с пересчётом на 100 км.",
 ]
 if is_tco or (comparison_rows and include_hidden_losses):
@@ -2002,12 +2224,25 @@ report_snapshot = {
         ("Накопленный эффект", f"{fmt(project_net)} {curr_symbol}", outcome_status(project_net)),
     ],
     "takeaways": report_takeaways,
+    "portfolio": f"Оснащение — {equipped_count} из {total_fleet_size} ТС. Оценка годовых потерь и связанных расходов — "
+                 f"{fmt(loss_total)} {curr_symbol}, в том числе прямой ущерб — {fmt(total_direct_accident_damage_before)} {curr_symbol}. "
+                 f"Валовая экономия проекта за период — {fmt(gross)} {curr_symbol}.",
+    "threshold": (f"Видео · {video_case.vehicles} ТС · порог {pct(video_case.threshold)} · цель {fmt(video_case.annual_target)} {curr_symbol}/год"
+                  if video_groups else "Группы для видеоаналитики не выбраны"),
+    "direct_cases": [(label, f"{rate:.0%}", video_case.net(rate)) for label, rate in cases] if video_groups else [],
+    "scope": (f"Только прямой ущерб после скоринга при его наличии. Доля ущерба по вине водителей — {fault_ratio:.0%}. "
+              "Сценарии не гарантируют результат. Общие расходы проекта в порог видео не входят. "
+              + ("Видео рассматривается отдельно от проекта. " if video_name not in selected_modules else "")
+              + ("Прямого ущерба недостаточно для покрытия затрат." if video_case.threshold > 1 else "")),
+    "recommendations": advice, "checks": checks, "sources": sources, "rollout": rollout_rows,
+    "pilot_plan": pilot_plan, "pilot_changes": pilot_changes,
     "assumptions": report_assumptions,
     "fleet": [
         (name, cp["qty"], fmt(cp["mileage"]), f'{cp["consumption"]:g}', f'{cp["accidents_year"]:g}', fmt(cp["accident_cost"]))
         for name, cp in custom_fleet_params.items() if cp["qty"] > 0
     ],
-    "modules": [
+    "modules": ([("Общие расходы проекта", "—", fmt(extra_capex), fmt(extra_opex))]
+                if extra_capex or extra_opex else []) + [
         (name, sum(fleet_quantities[group] for group in raw["groups"]), fmt(raw["capex"]), fmt(raw["opex"]))
         for name, raw in modules_raw.items()
     ],
@@ -2026,7 +2261,7 @@ report_snapshot = {
     "monthly": [(row[col_month], row[col_costs], row[col_savings], row[col_effect]) for row in payback_rows],
 }
 pdf_download.download_button(
-    "Скачать расчёт в PDF",
+    "Скачать PDF",
     data=build_report_pdf(report_snapshot),
     file_name="SKAI-raschet-avtoparka.pdf",
     mime="application/pdf",
@@ -2064,7 +2299,9 @@ with method_section.expander("Методология и математическ
       Потери на одно ДТП равны числу дней простоя, умноженному на сумму
       дневного ФОТ водителя и дневных потерь от простоя, плюс стоимость 8 часов работы бэк-офиса.
       Дневной ФОТ водителя считается из 21,7 рабочего дня в месяц. Ставка бэк-офиса равна месячному
-      ФОТ диспетчера, делённому на 168 часов. Месячная сумма — потери на одно ДТП, умноженные на
+      ФОТ диспетчера, делённому на 168 часов. Если расчётные часы превышают фонд времени,
+      стоимость часа пропорционально уменьшается. Затраты на разбор ДТП и штрафов вычитаются
+      из базы экономии на диспетчеризации, чтобы не учитывать одни и те же часы дважды. Месячная сумма — потери на одно ДТП, умноженные на
       годовое число ДТП по парку и делённые на 12.
 
     * <span id="meth-disp"></span>**Штат диспетчеров.**
@@ -2128,9 +2365,16 @@ with method_section.expander("Методология и математическ
       Момент, когда накопленная чистая экономия покрывает CAPEX. Таблица показывает
       накопленные суммы на конец каждого месяца. Эффект равен накопленной валовой экономии
       за вычетом CAPEX и накопленного OPEX.
-    * **ROI за 36 месяцев.** Накопленный эффект к концу 36-го месяца делится
-      на сумму CAPEX и OPEX за 36 месяцев и умножается на 100%. При нулевых затратах
+    * **Другие затраты.** Общие стартовые и ежемесячные расходы добавляются к CAPEX и OPEX
+      проекта однократно. В сравнении с видео и без него они присутствуют в обоих вариантах.
+    * **ROI.** Накопленный эффект к концу выбранного периода делится
+      на сумму CAPEX и OPEX за этот период и умножается на 100%. При нулевых затратах
       выводится «Н/Д».
+    * **Сценарии видео.** Доля ущерба по вине водителей применяется к прямому ущербу после скоринга.
+      Для числа ДТП и скрытых потерь принимается такая же доля, что предполагает одинаковую среднюю тяжесть.
+      Уточните её по реестру. Чистый эффект на первом экране — доступный годовой ущерб × снижение ×
+      месяцы / 12 за вычетом оборудования и абонплаты видео. Порог в процентах — затраты на видео
+      за период / доступный ущерб за период × 100%.
     * **Порог для видеоаналитики.** Требуемое число предотвращённых ДТП в год равно затратам
       на видеоаналитику за выбранный период, приведённым к одному году и делённым
       на средний прямой ущерб от предотвращаемого ДТП. Средний ущерб учитывает остаточный риск
@@ -2157,7 +2401,7 @@ with method_section.expander("Обоснование показателей эф
       По умолчанию берётся среднее, взвешенное по числу ТС во всём парке. При установленном GPS
       это среднее уменьшается вдвое. В расчёте оно применяется к ГСМ оснащённых групп.
       Фактический ориентир берите из данных о нецелевых рейсах, простоях с работающим двигателем
-      и расходе топлива. Оценка потерь ГСМ в карточке парка использует отдельное допущение 12%.
+      и расходе топлива. Оценка потерь ГСМ в карточке парка использует редактируемое допущение (по умолчанию 12%).
     * <span id="just-maint"></span>**ТО и расходники.** Стартовое допущение экономии — 5%,
       а при установленном GPS — 3%. Проверьте долю обслуживания, которая зависит от пробега.
     * <span id="just-fines"></span>**Штрафы.** Стартовое допущение — 40%, а при установленном GPS — 20%.
@@ -2168,13 +2412,13 @@ with method_section.expander("Обоснование показателей эф
 
     ### Видеоаналитика, страхование и тяжёлые ДТП
 
-    * <span id="just-accidents"></span>**Видеоаналитика.** Стартовое допущение — снижение на 80%
+    * <span id="just-accidents"></span>**Видеоаналитика.** Стартовое допущение — снижение на 40%
       среди ДТП, на которые модуль способен повлиять. Для прогноза по парку сначала выделите
       такие ДТП из общего числа и сравните данные до и после внедрения с учётом пробега и охвата.
-    * <span id="just-insurance"></span>**Страхование.** По умолчанию задана прогнозная скидка 20%
+    * <span id="just-insurance"></span>**Страхование.** Скидка выключена, при включении по умолчанию действует
       с 13-го месяца. Процент и дату пролонгации возьмите из предложения страховщика.
       Если скидка пока не согласована, консервативный сценарий — 0%.
-    * <span id="just-totalloss"></span>**Тяжёлые ДТП.** По умолчанию используется дополнительный
+    * <span id="just-totalloss"></span>**Тяжёлые ДТП.** При включении используется сценарный дополнительный
       ущерб 2,5 млн ₽ за случай и интервал 2,5 года. Для оценки используйте собственные убытки,
       исключив суммы, уже внесённые в прямой ущерб.
 

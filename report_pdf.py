@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
 from threading import Lock
 from xml.sax.saxutils import escape
@@ -23,11 +24,11 @@ ASSETS = Path(__file__).with_name("assets")
 FONT_FILE = ASSETS / "DejaVuSans-report.ttf"
 PDF_LOCK = Lock()
 
-INK = colors.HexColor("#16253F")
-MUTED = colors.HexColor("#4A607C")
-BLUE = colors.HexColor("#155AD5")
-PANEL = colors.HexColor("#F2F6FD")
-ACCENT = colors.HexColor("#E4EFFF")
+INK = colors.HexColor("#101828")
+MUTED = colors.HexColor("#50667F")
+BLUE = colors.HexColor("#166EFF")
+PANEL = colors.HexColor("#F1F5F9")
+ACCENT = colors.HexColor("#E6F1FF")
 RULE = colors.HexColor("#DAE6F7")
 GREEN = colors.HexColor("#126B40")
 RED = colors.HexColor("#A52C3D")
@@ -175,12 +176,72 @@ def on_page(canvas, document):
     canvas.restoreState()
 
 
+def register_font():
+    if FONT_NAME not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(FONT_NAME, str(FONT_FILE)))
+
+
+def build_quick_pdf(case, cases, currency, damage, share, threshold):
+    """Single-page handout with no assumed mileage, insurance discount or accident count."""
+    with PDF_LOCK:
+        register_font()
+        return render_quick_pdf(case, cases, currency, damage, share, threshold)
+
+
+def render_quick_pdf(case, cases, currency, damage, share, threshold):
+    stream = BytesIO()
+    doc = SimpleDocTemplate(stream, pagesize=A4, leftMargin=32, rightMargin=32, topMargin=60, bottomMargin=50,
+                            title="SKAI — Экспресс-диагностика", author="SKAI")
+    width = doc.width - 12
+    rate = cases[1][1]
+    effect = case.net(rate)
+    payback = case.payback(rate)
+    def amount(n):
+        return f"{report_number(n)} {currency}"
+
+    decision = ("Уточните стоимость решения." if not case.cost else
+                "Даже полное устранение доступного ущерба не покроет затраты за этот период." if case.threshold > 1 else
+                "В базовом сценарии затраты не покрываются. Уточните тариф и состав оснащаемой группы." if effect < 0 else
+                "В базовом сценарии затраты покрываются. Проверьте достижимость порога на пилоте.")
+    story = [
+        paragraph("Окупится ли видеоаналитика?", size=22, after=6),
+        paragraph(f"Экспресс-диагностика · {case.vehicles} ТС · {case.months} мес. · Только прямой ущерб", color=MUTED, after=18),
+        paragraph(f"Ущерб за 12 месяцев после выплат страховщиков — {amount(damage)}. "
+                  f"Доля ущерба по вине водителей — {share}%. База для снижения — {amount(case.annual_exposure)} в год.",
+                  size=11, after=14),
+        heading(f"Порог окупаемости — {threshold}"),
+        paragraph(f"Нужно экономить {amount(case.annual_target)} в год. Это затраты за весь период, приведённые к одному году. "
+                  "Порог равен отношению цели к годовым потерям по вине водителей.", after=12),
+        summary_cards([
+            ("На старте", amount(case.initial), INK), ("В месяц", amount(case.monthly), INK),
+            ("Всего затрат", amount(case.cost), INK),
+            ("Базовое снижение", f"{rate:.0%}", BLUE),
+            ("Чистый эффект", amount(effect), RED if effect < 0 else GREEN),
+            ("Окупаемость", f"{payback:.1f} мес." if isfinite(payback) else "Не окупается", INK),
+        ], width),
+        Spacer(1, 16),
+        heading(f"Чистый эффект за {case.months} мес."),
+        report_table(["Сценарий", "Снижение", f"Эффект, {currency}"],
+                     [(label, f"{r:.0%}", case.net(r)) for label, r in cases], width,
+                     [0.35, 0.18, 0.47], number_columns=(1, 2), effect_column=2),
+        Spacer(1, 14),
+        paragraph(decision, size=10, after=12),
+        heading("Что проверить на аудите"),
+        paragraph("Сверьте причины ДТП, страховые выплаты, пробег по группам, смету монтажа и абонплату. "
+                  "Для пилота подберите машины с сопоставимыми маршрутами, выделите контрольную группу. "
+                  "Сравните ущерб на 1 млн км до и после подключения в обеих группах.", after=12),
+        paragraph("Предварительный расчёт. Проценты снижения — сценарные допущения. Суммы не включают другие модули, "
+                  "простой, скидки на страхование, дополнительные расходы и редкие тяжёлые ДТП.", color=MUTED),
+    ]
+    doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
+    return stream.getvalue()
+
+
 def build_report_pdf(report):
     """Render a snapshot of the results without changing the model or session state."""
     # ReportLab's embedded font registry is shared by PDF downloads.
     with PDF_LOCK:
-        if FONT_NAME not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont(FONT_NAME, str(FONT_FILE)))
+        register_font()
         return render_report_pdf(report)
 
 
@@ -196,19 +257,39 @@ def render_report_pdf(report):
     story = [
         paragraph("Расчёт TCO и ROI автопарка", size=22, after=8),
         paragraph(f'{report["mode"]} · {report["horizon"]} мес. · {report["fleet_size"]} ТС', color=MUTED, after=14),
-        heading("Экономика проекта"),
+        paragraph(report["portfolio"], size=10, after=10),
         summary_cards([
             (label, value, GREEN if sign == "gain" else RED if sign == "loss" else YELLOW if sign == "risk" else INK)
             for label, value, sign in report["summary"]
         ], width),
-        Spacer(1, 13),
+        Spacer(1, 12),
+        paragraph(report["takeaways"][0], size=10, after=12),
+        paragraph(report["threshold"], size=13, color=BLUE, after=7),
+    ]
+    if report["direct_cases"]:
+        story.append(report_table(
+            ["Сценарий видео", "Снижение", f"Чистый эффект видео, {currency}"],
+            report["direct_cases"], width, [0.35, 0.18, 0.47], number_columns=(1, 2), effect_column=2,
+        ))
+    story.extend([
+        Spacer(1, 6),
+        paragraph(report["scope"], size=8, color=MUTED, after=12),
+        heading("Решение и следующий шаг"),
+        *[paragraph(line, after=4) for line in report["recommendations"][:3]],
+        paragraph(" ".join(report["checks"][:2]), color=RED, after=8),
+        heading("План пилота"),
+        *[paragraph(line, after=4) for line in report["pilot_plan"][:2]],
+        paragraph("Сравните с контролем до и после внедрения. Согласуйте пробег и критерии на аудите. "
+                  "Детальная программа и ограничения приведены далее.", size=8, color=MUTED),
+        PageBreak(),
+        heading("Экономика проекта"),
         *[paragraph(line, after=7) for line in report["takeaways"]],
         Spacer(1, 9),
         heading("Накопленный эффект проекта"),
         payoff_chart(monthly, currency, width),
         Spacer(1, 6),
         paragraph("Горизонтальная линия отмечает нулевой эффект. Полный помесячный расчёт приведён в конце отчёта.", size=8, color=MUTED),
-        PageBreak(),
+        Spacer(1, 18),
         heading("Парк и исходные данные"),
         paragraph(f'Суммарный пробег парка — {report_number(report["mileage"])} км в год.', color=MUTED, after=7),
         report_table(
@@ -216,10 +297,15 @@ def render_report_pdf(report):
             report["fleet"], width, [0.34, 0.07, 0.16, 0.14, 0.10, 0.19], number_columns=(1, 2, 3, 4, 5),
         ),
         Spacer(1, 17),
-    ]
+        heading("Варианты оснащения видеоаналитикой"),
+        paragraph(f"Суммы в {currency}. Учитываются прямой ущерб и тариф видео. Для поэтапного варианта расходы и экономия начинаются с подключения каждой группы.", color=MUTED, after=6),
+        report_table(["Вариант", "На старте", "Все затраты", "Чистый эффект"], report["rollout"], width,
+                     [0.34, 0.22, 0.22, 0.22], number_columns=(1, 2, 3)),
+        PageBreak(),
+    ])
     if report["modules"]:
         story.extend([
-            heading("Модули в расчёте проекта"),
+            heading("Затраты по модулям и проекту"),
             report_table(
                 ["Модуль", "Охват, ТС", f"CAPEX, {currency}", f"OPEX, {currency}/мес."],
                 report["modules"], width, [0.43, 0.15, 0.19, 0.23], number_columns=(1, 2, 3),
@@ -244,7 +330,17 @@ def render_report_pdf(report):
             ),
             Spacer(1, 17),
         ])
-    if report["pilot_rows"] or report["pilot_alerts"]:
+    story.extend([
+        PageBreak(),
+        heading("Программа пилота"),
+        *[paragraph(line, after=6) for line in report["pilot_plan"]],
+        Spacer(1, 8),
+        heading("Качество исходных данных"),
+        paragraph(". ".join(report["sources"]) + ".", color=MUTED, after=6),
+        *[paragraph(line, after=4) for line in report["checks"]],
+        Spacer(1, 8),
+    ])
+    if report["pilot_rows"] or report["pilot_alerts"] or report["pilot_changes"]:
         story.append(heading("Результаты пилота"))
         if report["pilot_rows"]:
             story.append(report_table(
@@ -252,10 +348,12 @@ def render_report_pdf(report):
                 report["pilot_rows"], width, [0.33, 0.24, 0.24, 0.19], number_columns=(1, 2, 3),
             ))
             story.append(Spacer(1, 6))
+        story.extend(paragraph(line, after=5) for line in report["pilot_changes"])
         if report["pilot_alerts"]:
             story.append(paragraph(report["pilot_alerts"], after=7))
         story.extend([paragraph("Данные пилота приведены отдельно от финансового прогноза.", size=8, color=MUTED), Spacer(1, 14)])
     story.extend([
+        PageBreak(),
         heading("Как рассчитаны показатели"),
         *[paragraph(line, after=8) for line in report["assumptions"]],
         paragraph(

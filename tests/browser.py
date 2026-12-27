@@ -1,0 +1,159 @@
+"""Local end-to-end checks. Never send a request to a real form or CRM."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def widget(page):
+    page.goto("http://127.0.0.1:8502/web/")
+    page.evaluate("""() => {
+        window.events = [];
+        document.addEventListener('skai:conversion', e => events.push(e.detail.step));
+    }""")
+    for width in [320, 390, 785, 1024, 1440]:
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expect(page.locator("#loss")).to_have_text("6 888 000 ₽")
+        expect(page.locator("#ten")).to_have_text("688 800 ₽")
+        expect(page.locator("#thirty")).to_contain_text("2 066 400 ₽")
+    page.locator("#open").click()
+    expect(page.locator("#send")).to_be_disabled()
+    page.locator("#close").click()
+    page.locator("#unknownDamage").check()
+    expect(page.locator("#loss")).to_have_text("—")
+    page.locator("#events").fill("8")
+    page.locator("#average").fill("1230000")
+    page.locator("#unknownShare").check()
+    expect(page.locator("#warning")).to_contain_text("Допущение")
+    page.locator("#share").fill("101")
+    expect(page.locator("#ten")).to_have_text("—")
+    page.locator("#share").fill("0")
+    expect(page.locator("#loss")).to_have_text("0 ₽")
+    page.locator("#share").fill("70")
+    page.locator("#plus").click()
+    expect(page.locator("#fleet")).to_have_value("41")
+    page.locator("#minus").click()
+    page.evaluate("""() => {
+        window.skaiShowFeedback = (dialog, target) => {
+            window.props = {};
+            window.fake = {identification: {id: 21}, setProperty: (k,v) => { props[k]=v; }};
+            window.fire = name => window.dispatchEvent(new CustomEvent("b24:form:" + name, {detail: {object: fake}}));
+            fire('init');
+        };
+    }""")
+    page.locator("#open").click()
+    text = page.evaluate("props.skai_roi").replace("\xa0", " ")
+    assert all(v in text for v in ["40 ТС", "9 840 000", "6 888 000", "688 800", "2 066 400", "гипотеза"])
+    page.evaluate("fire('send')")
+    assert "success" not in page.evaluate("events")
+    page.evaluate("fire('send:success')")
+    assert page.evaluate("events") == ["open", "start", "open", "submit", "success"]
+    page.locator(".skai-feedback-close").click()
+    page.wait_for_function("props.skai_roi === ''")
+    page.evaluate("""() => {
+        const widget = document.querySelector("skai-calculator");
+        widget.setAttribute("endpoint", "/local-test");
+        widget.setAttribute("policy-url", "/test-policy");
+    }""")
+    posts = []
+
+    def mock(route):
+        posts.append(route.request.post_data_json)
+        route.fulfill(json={"success": len(posts) == 2})
+
+    page.route("http://127.0.0.1:8502/local-test", mock)
+    page.locator("#open").click()
+    page.locator("[name=name]").fill("Тест")
+    page.locator("[name=company]").fill("Тест")
+    page.locator("#contact").fill("test@example.invalid")
+    page.locator("#send").click()
+    assert not posts
+    page.locator("[name=consent]").check()
+    page.locator("#send").click()
+    expect(page.locator("#status")).to_contain_text("Не удалось")
+    page.locator("#send").click()
+    expect(page.locator("#status")).to_contain_text("принята")
+    assert posts[0]["calculation"]["loss"] == 6888000
+    assert page.evaluate("events.slice(-4)") == ["submit", "error", "submit", "success"]
+    print("Widget, Bitrix24 interface and mocked HTTP form passed")
+
+
+def manager(page, folder):
+    page.set_viewport_size({"width": 1440, "height": 950})
+    page.goto("http://127.0.0.1:8501/")
+    expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    with page.expect_download() as save:
+        page.get_by_text("Скачать PDF", exact=True).click()
+    handout = folder / "express.pdf"
+    save.value.save_as(handout)
+    text = subprocess.check_output(["pdftotext", "-layout", handout, "-"]).decode()
+    assert "37,2%" in text and "585 600" in text and text.count("\f") == 1
+    count = page.locator(".st-key-scenario_widget_quick_count input")
+    count.fill("8")
+    count.press("Enter")
+    page.get_by_text("Перенести в подробный расчёт", exact=True).click()
+    download = page.locator(".st-key-download_report_pdf").get_by_text("Скачать PDF", exact=True)
+    download.wait_for()
+    expect(page.locator(".st-key-skai-result-project")).to_contain_text("585 600")
+    with page.expect_download() as save:
+        download.click()
+    pdf = folder / "skai.pdf"
+    save.value.save_as(pdf)
+    content = subprocess.check_output(["pdftotext", "-layout", pdf, "-"]).decode()
+    first = content.split("\f")[0]
+    assert all(v in first for v in ["37,2%", "2 560 000", "585 600", "План пилота"])
+    assert "Затраты и эффект по месяцам" in content
+    page.get_by_text("Сохранение и загрузка параметров", exact=True).click()
+    with page.expect_download() as save:
+        page.get_by_text("Скачать сценарий (.json)", exact=True).click()
+    scenario = folder / "scenario.json"
+    save.value.save_as(scenario)
+    payload = json.loads(scenario.read_text())
+    assert payload["settings"]["quick_count"] == 8
+    horizon = page.locator(".st-key-scenario_widget_video_horizon input")
+    horizon.fill("12")
+    horizon.press("Enter")
+    expect(page.locator(".skai-bars")).to_contain_text("−3 004 800")
+    upload = page.locator('input[type="file"]')
+    upload.set_input_files(scenario)
+    expect(page.locator(".skai-bars")).to_contain_text("+585 600")
+    expect(horizon).to_have_value("36")
+    for version, data, result in [
+        ("1.5", {"settings": {}}, "+8 851 200"),
+        ("1.4", {"currency": "₸ (KZT)", "v_cap": 120000 * 6.13}, "₸"),
+        ("1.6", {"settings": {"driver_fault_pct": 150}}, "Ошибка чтения файла"),
+    ]:
+        upload.set_input_files({"name": f"{version}.json", "mimeType": "application/json",
+                                "buffer": json.dumps({"version": version, **data}).encode()})
+        expect(page.locator("[data-testid=stSidebar]" if version == "1.6" else ".skai-bars")).to_contain_text(result)
+    expect(page.locator("[data-testid=stException]")).to_have_count(0)
+    print("Manager quick transfer, PDF, JSON roundtrip, legacy and invalid input passed")
+
+
+def mobile(page):
+    page.goto("http://127.0.0.1:8501/")
+    expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    page.get_by_text("Пропустить мастер и открыть калькулятор").click()
+    page.locator(".st-key-download_report_pdf").wait_for()
+    for width in [320, 390, 820, 1024]:
+        page.set_viewport_size({"width": width, "height": 844})
+        page.wait_for_timeout(450)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.locator(".skai-hero").evaluate("e => e.scrollWidth <= e.clientWidth")
+    expect(page.locator("[data-testid=stException]")).to_have_count(0)
+    print("Manager mobile layout passed")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw, TemporaryDirectory() as temp:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        desktop = browser.new_page()
+        desktop.set_default_timeout(15000)
+        widget(desktop)
+        manager(desktop, Path(temp))
+        mobile(browser.new_page(is_mobile=True, has_touch=True, viewport={"width": 390, "height": 844}))
+        browser.close()
