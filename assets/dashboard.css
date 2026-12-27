@@ -31,6 +31,13 @@
 .st-key-skai-card-quick input {font-size:1.16rem;font-weight:600}
 .st-key-skai-result-overview {scroll-margin-top:5rem}
 @media (max-width: 760px) {
+    /* Streamlit offsets the last paragraph by -1rem. Our HTML cards have no paragraph margin. */
+    .stApp [data-testid="stMarkdownContainer"]:has(> [class^="skai-"]) {margin-bottom:0}
+    .stApp [data-testid="stHorizontalBlock"]:has(.st-key-skai-card-quick) {row-gap:1rem}
+    .stApp [data-testid="stVerticalBlock"][class*="st-key-skai-result-"] {gap:1rem}
+    .skai-box :is(h4,small) {text-wrap:balance}
+    .skai-box small {display:block}
+    .skai-box small span {display:inline-block;max-width:100%}
     .skai-hero {grid-template-columns:1fr;gap:.9rem}
     .skai-hero > div+div {border:0; border-top:1px solid #536a90; padding:.9rem 0 0}
     .skai-bar-row {font-size:.87rem}
@@ -39,7 +46,9 @@
 .stApp [data-testid="stMain"] :is(h1,h2,h3,h4,b) {font-weight:600}
 .stApp [data-testid="stMain"] strong {font-weight:600}
 .stApp [data-testid="stMain"] h3 {scroll-margin-top:5rem}
-.skai-hero {margin-bottom: .85rem}
+@media (min-width: 761px) {
+    .skai-hero {margin-bottom:.85rem}
+}
 .st-key-skai-result-overview :is([data-testid="stNumberInputContainer"],[data-baseweb="input"]) {background:var(--skai-tile);border:0}
 [data-testid="stSidebar"] {--skai-rule:#30405b;--skai-muted:#b7c8e3;--skai-accent:#96bfff}
 [data-testid="stSidebar"] [data-testid="stButton"] button {
@@ -69,7 +78,7 @@
 .stApp [data-testid="stMain"] a {color:var(--skai-accent); text-underline-offset:.2em}
 .stApp [data-testid="stMain"] .skai-box {background:light-dark(#eaf2ff,#233654)}
 .skai-box {container-type:inline-size}
-@container(max-width:235px) {
+@container(max-width:200px) {
     .skai-bar-row {grid-template-columns: 3em 1fr}
     .skai-bar-row strong {grid-column:1/-1}
 }

@@ -8,6 +8,16 @@ import streamlit as st
 from economics import rollout
 
 
+# Group names are also keys in previously saved scenarios.
+COMMERCIAL_GROUP = "Легкий коммерческий транспорт / Корпоративные авто"
+
+
+def group_label(name, *, short=False):
+    if name == COMMERCIAL_GROUP:
+        return "Лёгкий коммерческий транспорт / Корпоративные ТС"
+    return name.partition(" (")[0] if short else name
+
+
 def fmt(value):
     return f"{value:,.0f}".replace(",", " ")
 
@@ -56,8 +66,9 @@ def headline(container, case, cases, currency, *, scoring=False):
             f'background:{"#ff595b" if value < 0 else "#19d589"}"></i></div>'
             f'<strong class="skai-{status}">{signed(value)} {currency}</strong></div>'
         )
+    duration = f"{case.months}&nbsp;мес."
     left.markdown(
-        f'<div class="skai-box"><h4>Чистый эффект за {case.months} мес.</h4>'
+        f'<div class="skai-box"><h4>Чистый эффект за {duration}</h4>'
         f'Если потери{scope} снизятся на…<div class="skai-bars">{rows}</div>'
         '<small>Сценарные допущения. Результат не гарантирован.</small></div>',
         unsafe_allow_html=True,
@@ -65,8 +76,9 @@ def headline(container, case, cases, currency, *, scoring=False):
     right.markdown(
         f'<div class="skai-box"><h4>Только прямой ущерб</h4>'
         f'{case.vehicles} ТС · база{scope} за год<b>{fmt(case.annual_exposure)} {currency}</b>'
-        f'Затраты на видео за {case.months} мес.<b>{fmt(case.cost)} {currency}</b>'
-        f'<small>Старт — {fmt(case.initial)} {currency} · в месяц — {fmt(case.monthly)} {currency}</small></div>',
+        f'Затраты на видео за {duration}<b>{fmt(case.cost)} {currency}</b>'
+        f'<small><span>Старт — {fmt(case.initial)} {currency},</span> '
+        f'<span>в месяц — {fmt(case.monthly)} {currency}</span></small></div>',
         unsafe_allow_html=True,
     )
 
@@ -101,12 +113,12 @@ def quality(container, widget):
 def priorities(container, groups, selected, reduction, currency, widget):
     name, first, km, accidents, damage = groups[0]
     horizon = first.months
-    short = name.split(" (")[0]
+    short = group_label(name, short=True)
     rows = []
     for label, case, distance, count, loss in groups:
         months = case.payback(reduction)
         rows.append({
-            "Группа": label.split(" (")[0], "ТС": case.vehicles,
+            "Группа": group_label(label, short=True), "ТС": case.vehicles,
             "Пробег, км/год": fmt(distance), "ДТП / млн км": round(count * 1e6 / distance, 2),
             f"Ущерб / 100 км, {currency}": round(loss * 100 / distance, 2),
             f"Потенциал в год, {currency}": fmt(case.annual_exposure * reduction),
@@ -150,7 +162,7 @@ def pilot_program(container, groups, currency, widget):
     expected = accidents * distance / km
     target = case.annual_target * 1e6 / km
     plan = [
-        f"«{name.split(' (')[0]}» · {cohort} ТС с видео и столько же без него. "
+        f"«{group_label(name, short=True)}» · {cohort} ТС с видео и столько же без него. "
         f"За {months} мес. ориентир для каждой группы — {fmt(distance)} км.",
         f"До внедрения на 1 млн км по группе — {accidents * 1e6 / km:.2f} ДТП и {fmt(damage * 1e6 / km)} {currency} ущерба. "
         f"Для окупаемости нужно снизить ущерб минимум на {fmt(target)} {currency} на 1 млн км ({pct(case.threshold)} доступного ущерба).",
@@ -158,7 +170,7 @@ def pilot_program(container, groups, currency, widget):
         "Оставьте скоринг и прочие условия одинаковыми.",
     ]
     if qty < 2:
-        plan.append("В группе одно ТС. Для параллельного контроля потребуется сопоставимая машина из другого парка.")
+        plan.append("В группе одно ТС. Для параллельного контроля потребуется сопоставимое ТС из другого парка.")
     if case.threshold > 1:
         plan.append("Цель недостижима только за счёт прямого ущерба. До пилота пересмотрите условия.")
     sufficiency = f"По исходной частоте ожидается {expected:.2f} ДТП на группу за пилот. "

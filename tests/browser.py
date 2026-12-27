@@ -10,6 +10,10 @@ from playwright.sync_api import expect, sync_playwright
 
 def widget(page):
     page.goto("http://127.0.0.1:8502/web/")
+    expect(page.locator('label[for="fleet"]')).to_have_text("ТС в расчёте")
+    expect(page.locator("#perCar")).to_contain_text("на одно ТС")
+    expect(page.locator("#plus")).to_have_accessible_name("Добавить одно ТС")
+    expect(page.locator("#minus")).to_have_accessible_name("Убрать одно ТС")
     page.evaluate("""() => {
         window.events = [];
         document.addEventListener('skai:conversion', e => events.push(e.detail.step));
@@ -114,6 +118,7 @@ def manager(page, folder):
     save.value.save_as(handout)
     text = subprocess.check_output(["pdftotext", "-layout", handout, "-"]).decode()
     assert "37,2%" in text and "585 600" in text and text.count("\f") == 1
+    assert "подберите ТС" in " ".join(text.split())
     count = page.locator(".st-key-scenario_widget_quick_count input")
     count.fill("8")
     count.press("Enter")
@@ -157,17 +162,34 @@ def manager(page, folder):
     print("Manager quick transfer, PDF, JSON roundtrip, legacy and invalid input passed")
 
 
+def check_card_spacing(page, *, quick):
+    cards = [page.locator(".skai-hero"), *page.locator(".skai-box").all()]
+    assert len(cards) == 3
+    if quick:
+        cards.insert(0, page.locator(".st-key-skai-card-quick"))
+        cards.append(page.get_by_text("При снижении на 10% экономия до затрат"))
+    boxes = [card.bounding_box() for card in cards]
+    for upper, lower in zip(boxes, boxes[1:]):
+        gap = lower["y"] - upper["y"] - upper["height"]
+        assert 15 <= gap <= 17, (page.viewport_size, boxes)
+
+
 def mobile(page):
     page.goto("http://127.0.0.1:8501/")
     expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    expect(page.locator(".st-key-skai-card-quick")).to_contain_text("ТС в расчёте")
     check_fonts(page)
+    check_card_spacing(page, quick=True)
     page.get_by_text("Пропустить мастер и открыть калькулятор").click()
     page.locator(".st-key-download_report_pdf").wait_for()
-    for width in [320, 390, 820, 1024]:
+    expect(page.locator(".st-key-skai-result-priority")).to_contain_text("С каких ТС начать")
+    for width in [320, 390, 412, 820, 1024]:
         page.set_viewport_size({"width": width, "height": 844})
         page.wait_for_timeout(450)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.locator(".skai-hero").evaluate("e => e.scrollWidth <= e.clientWidth")
+        if width <= 412:
+            check_card_spacing(page, quick=False)
     expect(page.locator("[data-testid=stException]")).to_have_count(0)
     print("Manager mobile layout passed")
 
@@ -179,5 +201,5 @@ if __name__ == "__main__":
         desktop.set_default_timeout(15000)
         widget(desktop)
         manager(desktop, Path(temp))
-        mobile(browser.new_page(is_mobile=True, has_touch=True, viewport={"width": 390, "height": 844}))
+        mobile(browser.new_page(is_mobile=True, has_touch=True, color_scheme="dark", viewport={"width": 390, "height": 844}))
         browser.close()

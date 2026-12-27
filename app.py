@@ -12,7 +12,9 @@ from pathlib import Path
 from brand_fonts import font_css
 from report_pdf import build_report_pdf, build_quick_pdf
 from economics import VideoCase, dispatcher_budget, group_cases, normalized, scenarios
-from dashboard import CHECKS, SOURCES, fmt, headline, pct, pilot_program, priorities, quality, signed
+from dashboard import (
+    CHECKS, COMMERCIAL_GROUP, SOURCES, fmt, group_label, headline, pct, pilot_program, priorities, quality, signed,
+)
 
 # Настройка страницы в строгом B2B стиле
 st.set_page_config(page_title="Платформа SKAI: Калькулятор TCO и ROI", layout="wide")
@@ -676,7 +678,7 @@ presets = {
         "safe_capex": 10000, "safe_opex": 500, "safe_eff_fuel": 10.0, "safe_eff_to": 20, "safe_eff_acc": 75,
         "fuel_capex": 30000, "fuel_opex": 600, "fuel_eff": 12
     },
-    "Легкий коммерческий транспорт / Корпоративные авто": {
+    COMMERCIAL_GROUP: {
         "fleet_size": 40, "mileage": 60000, "consumption": 13.0, "maintenance": 35000,
         "accidents_year": 7.0, "accident_cost": 650000, "insurance_cost": 45000,
         "video_capex": 110000, "video_opex": 1800, "video_eff": 80,
@@ -689,7 +691,7 @@ presets = {
 default_qtys = {
     "Магистральный тягач (Фура)": 30,
     "Самосвал / Тяжелая спецтехника": 10,
-    "Легкий коммерческий транспорт / Корпоративные авто": 15
+    COMMERCIAL_GROUP: 15
 }
 
 RUB, KZT = "₽ (RUB)", "₸ (KZT)"
@@ -756,7 +758,7 @@ for name, preset in presets.items():
     numeric_settings[f"cons_{name}"] = (float, 1, None)
     numeric_settings[f"acc_{name}"] = (float, 0, None)
     for prefix in MODULE_TARGET_PREFIXES.values():
-        boolean_defaults[f"{prefix}_target_{name}"] = prefix in ("b", "sd") or "Легк" not in name
+        boolean_defaults[f"{prefix}_target_{name}"] = prefix in ("b", "sd") or name != COMMERCIAL_GROUP
 
 choice_settings = {"currency": (RUB, KZT), "has_gps_status": GPS_OPTIONS, "calc_mode": (DIRECT_MODE, TCO_MODE)}
 choice_settings["quick_group"] = tuple(presets)
@@ -854,7 +856,7 @@ def scenario_widget(render, label, setting, default=None, **options):
 
 
 WIZARD_STEPS = (
-    ("Состав парка", "Укажите валюту и количество машин. Для отсутствующей категории оставьте 0."),
+    ("Состав парка", "Укажите валюту и количество ТС. Для отсутствующей категории оставьте 0."),
     ("Эксплуатация", "Уточните пробег, расход и цену топлива по данным парка. ТО и страхование можно уточнить отдельно."),
     ("Аварийность", "Укажите число ДТП за год и средний прямой ущерб по каждой группе. Это основа оценки видеоаналитики."),
     ("Затраты и модель", "Выберите модель расчёта. Данные о простоях, персонале и резерве уточнят полный TCO."),
@@ -949,7 +951,7 @@ def quick_view():
     card = inputs.container(key="skai-card-quick")
     currency = scenario_widget(card.radio, "Валюта", "currency", horizontal=True)
     unit = currency[0]
-    qty = scenario_widget(card.number_input, "Машин в расчёте", "quick_qty", 40, min_value=1)
+    qty = scenario_widget(card.number_input, "ТС в расчёте", "quick_qty", 40, min_value=1)
     damage = scenario_widget(card.number_input, f"Ущерб за вычетом страховки, {unit}", "quick_damage", step=10000.0, format="%.0f")
     share = scenario_widget(card.slider, "Доля ущерба по вине водителей, %", "driver_fault_pct", 70, min_value=0, max_value=100)
     months = scenario_widget(card.number_input, "Горизонт, мес.", "video_horizon", 36, min_value=1, max_value=120)
@@ -971,7 +973,7 @@ def quick_view():
     st.caption("Выберите группу и укажите число ДТП за тот же год. Сумму ущерба разделим на число ДТП. "
                "Перенос заменит подробный расчёт. Проверьте пробег и расходы в новой модели. Сохраните прежний сценарий в JSON, если он нужен.")
     a, b = st.columns(2)
-    group = scenario_widget(a.selectbox, "Группа транспорта", "quick_group")
+    group = scenario_widget(a.selectbox, "Группа ТС", "quick_group", format_func=group_label)
     count = scenario_widget(b.number_input, "Число ДТП за год", "quick_count", None, min_value=0, step=1,
                             placeholder="Укажите число ДТП")
     if st.button("Перенести в подробный расчёт", type="primary"):
@@ -1064,11 +1066,11 @@ fleet_quantities = {}
 custom_fleet_params = {}
 with fleet_step.section("Количество ТС по категориям", "fleet-count"):
     for group_index, (name, preset) in enumerate(presets.items()):
-        qty = fleet_step.input("number_input", f"{name}, шт.", f"qty_input_{name}", default_qtys[name],
+        qty = fleet_step.input("number_input", f"{group_label(name)}, шт.", f"qty_input_{name}", default_qtys[name],
                                required=True, min_value=0, step=1,
                                help="Количество рабочих ТС в категории определяет объём затрат и стоимость оснащения. Подменные ТС учитываются отдельно.")
         fleet_quantities[name] = qty
-        clean_name = name.split(" (")[0]
+        clean_name = group_label(name, short=True)
         default_accidents = round(preset["accidents_year"] * qty / preset["fleet_size"], 1)
 
         with operations_step.section(clean_name, f"operations-{group_index}", count=qty):
@@ -1157,9 +1159,9 @@ with tco_step.section("Дополнительно · Резервный парк
     reserve_fleet_qty = 0
     reserve_cost_per_month = 0.0
     if tco_step.input("checkbox", "Есть резервный автопарк", "use_reserve_fleet",
-                      help="Уточняет базовый TCO по подменным машинам. Если резерва нет, снимите отметку."):
+                      help="Уточняет базовый TCO по подменным ТС. Если резерва нет, снимите отметку."):
         reserve_fleet_qty = tco_step.input("number_input", "Количество резервных ТС", "reserve_fleet_qty", 10,
-                                          min_value=1, step=1, help="Укажите только подменные машины сверх основного состава.")
+                                          min_value=1, step=1, help="Укажите только подменные ТС сверх основного состава.")
         reserve_cost_per_month = tco_step.input("number_input", f"Стоимость содержания одного резервного ТС в месяц, {curr_symbol}",
                                                "reserve_cost_per_month", step=2000.0,
                                                help="Амортизация, налоги, страхование и обслуживание уточняют базовый TCO парка.")
@@ -1239,7 +1241,7 @@ def module_targets(module):
     prefix = MODULE_TARGET_PREFIXES[module]
     groups = []
     for name, qty in fleet_quantities.items():
-        clean_name = name.split(" (")[0]
+        clean_name = group_label(name, short=True)
         selected = modules_step.input("checkbox", f"{clean_name} ({qty} ТС)", f"{prefix}_target_{name}",
                                       disabled=qty == 0, help="В расчёт входят затраты и эффект только по оснащённой группе.")
         if selected and qty > 0:
@@ -1448,7 +1450,7 @@ def render_result_table(section, table, label):
 
 overview = result_section("overview", "Окупится ли видеоаналитика?")
 fleet_section = result_section("fleet", "Потери и состав парка")
-priority_section = result_section("priority", "С каких машин начать")
+priority_section = result_section("priority", "С каких ТС начать")
 project_section = result_section("project", "Экономика всего проекта")
 video_section = result_section("video", "Оценка эффекта видеоаналитики")
 audit_section = result_section("audit", "Что проверить на аудите")
@@ -1464,7 +1466,7 @@ allocated_vehicles = 0
 risk_profiles = {
     "Магистральный тягач (Фура)": "Трассовые ДТП (сон/дистанция), непроизводительный ХХ на стоянках",
     "Самосвал / Тяжелая спецтехника": "Холостой ход на погрузке, маневрирование в ограниченном пространстве",
-    "Легкий коммерческий транспорт / Корпоративные авто": "Плотный городской трафик, превышение скорости, отвлечение на телефон",
+    COMMERCIAL_GROUP: "Плотный городской трафик, превышение скорости, отвлечение на телефон",
 }
 
 for color, (name, params) in zip(CHART_COLORS, custom_fleet_params.items()):
@@ -1478,7 +1480,7 @@ for color, (name, params) in zip(CHART_COLORS, custom_fleet_params.items()):
     fleet_legend.append(
         f'<div class="skai-fleet-entry" role="listitem"><div class="skai-fleet-name">'
         f'<span class="skai-fleet-dot" style="--skai-dot: {color}" aria-hidden="true"></span>'
-        f'{escape(name.split(" (")[0])}</div>'
+        f'{escape(group_label(name, short=True))}</div>'
         f'<div class="skai-fleet-amounts"><span>{qty} ТС</span>'
         f'<span class="skai-fleet-share">{share:.1f}% парка</span></div>'
         f'<div class="skai-tile-note">{fmt(params["mileage"] * qty)} км/год. {escape(risk_profiles[name])}</div></div>'
@@ -1716,7 +1718,7 @@ with comparison_tab:
 
     with st.expander("Пример расчёта эффекта видеоаналитики"):
         st.markdown("""
-        Допустим, видеоаналитикой оснащают 40 ТС. Для этих машин ожидается 6,8 ДТП в год
+        Допустим, видеоаналитикой оснащают 40 ТС. В этой группе ожидается 6,8 ДТП в год
         с прямым ущербом 9,84 млн ₽. Рассмотрим только прямой ущерб, без страховой скидки,
         простоев, отдельного риска тяжёлых ДТП и эффекта скоринга.
 
@@ -1908,7 +1910,7 @@ with pilot_tab:
 
     with st.expander("Пример расчёта результатов пилота"):
         st.markdown("""
-        Сравним две группы машин за три месяца. Одна использует видеоаналитику,
+        Сравним две группы ТС за три месяца. Одна использует видеоаналитику,
         другая ездит без неё по сопоставимым маршрутам и в похожих условиях.
 
         | Что вводим | С видеоаналитикой | Контрольная группа |
@@ -2129,7 +2131,7 @@ fleet_section.caption("Годовая оценка, включая скрыты�
                       "Риск тяжёлых ДТП считается отдельно. Итог не равен доступной экономии.")
 render_tiles(fleet_section,
              result_tile("За год", f"{fmt(loss_total)} {curr_symbol}"),
-             result_tile("На одну машину в год", f"{fmt(loss_total / total_fleet_size)} {curr_symbol}"),
+             result_tile("На одно ТС в год", f"{fmt(loss_total / total_fleet_size)} {curr_symbol}"),
              result_tile("Скрытые потери от ДТП", f"{fmt(total_tco_accident_damage_before - total_direct_accident_damage_before)} {curr_symbol}"))
 fleet_section.dataframe([
     {"Статья": label, f"За год, {curr_symbol}": fmt(value), "Доля": value / loss_total if loss_total else 0}
@@ -2240,7 +2242,7 @@ report_snapshot = {
     "pilot_plan": pilot_plan, "pilot_changes": pilot_changes,
     "assumptions": report_assumptions,
     "fleet": [
-        (name, cp["qty"], fmt(cp["mileage"]), f'{cp["consumption"]:g}', f'{cp["accidents_year"]:g}', fmt(cp["accident_cost"]))
+        (group_label(name), cp["qty"], fmt(cp["mileage"]), f'{cp["consumption"]:g}', f'{cp["accidents_year"]:g}', fmt(cp["accident_cost"]))
         for name, cp in custom_fleet_params.items() if cp["qty"] > 0
     ],
     "modules": ([("Общие расходы проекта", "—", fmt(extra_capex), fmt(extra_opex))]
@@ -2427,7 +2429,7 @@ with method_section.expander("Обоснование показателей эф
     ### Персонал, простой и резерв
 
     * <span id="just-downtime"></span>**Простой.** Возьмите среднее время ремонта и потери маржи
-      за день или стоимость замены ТС. Если подменный автомобиль уже учтён в расходах на резерв,
+      за день или стоимость замены ТС. Если подменное ТС уже учтено в расходах на резерв,
       исключите повторный учёт его стоимости в простое.
     * <span id="just-reserve"></span>**Резерв.** Включите в фактические расходы на подменные ТС
       амортизацию, налоги, страхование и обслуживание.

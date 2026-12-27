@@ -83,10 +83,10 @@
         <article id="calculator">
           <h2>Данные за 12 месяцев</h2>
           <div>
-            <label for="fleet">Машин в расчёте</label>
+            <label for="fleet">ТС в расчёте</label>
             <div class="controls"><input id="fleet" inputmode="numeric" value="40" maxlength="9">
-              <button id="minus" aria-label="Убрать машину">−</button>
-              <button id="plus" aria-label="Добавить машину">+</button>
+              <button id="minus" aria-label="Убрать одно ТС">−</button>
+              <button id="plus" aria-label="Добавить одно ТС">+</button>
             </div>
           </div>
           <div>
@@ -129,7 +129,7 @@
           <rect x="2" y="6" width="28" height="32" rx="3"/><rect x="10" y="2" width="12" height="8" fill="white" rx="3"/>
           <path d="M9 17h14M9 23h14M9 29h14"/>
         </svg>
-        Разберём причины ваших ДТП, определим наиболее рискованные группы транспорта, рассчитаем потенциал экономии и предложим программу пилотного проекта.
+        Разберём причины ваших ДТП, определим группы ТС с наибольшим риском, рассчитаем потенциал экономии и предложим программу пилотного проекта.
       </footer>
     </section>
     <dialog aria-labelledby="auditTitle">
@@ -252,10 +252,10 @@
           ? "Доля — гипотеза для обсуждения. Меняйте её ползунком и проверьте по реестру ДТП."
           : "Начальные значения — пример. Замените их своими.";
         el("loss").textContent = money(loss);
-        el("perCar").textContent = loss === null ? "" : money(loss / vehicles) + " на машину";
+        el("perCar").textContent = loss === null ? "" : money(loss / vehicles) + " на одно ТС";
         el("ten").textContent = money(saving10);
         el("thirty").textContent = saving30 === null ? "" : "При снижении на 30% — " + money(saving30) + " в год";
-        el("warning").textContent = vehicles === null ? "Укажите хотя бы одну машину." :
+        el("warning").textContent = vehicles === null ? "Укажите хотя бы одно ТС." :
           share === null ? "Укажите долю от 0 до 100%." :
           damage === null ? "Для оценки нужен ущерб. Если данных нет, уточним его на аудите." :
           [estimated ? "Расчётный ущерб — " + money(damage) + "." : "",

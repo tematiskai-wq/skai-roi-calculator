@@ -93,6 +93,17 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(tuple(round(x, 2) for x in report["monthly"][-1]), (36, 7680000, 8265600, 585600))
         self.assertIn("37,2%", report["threshold"])
 
+    def test_commercial_group_preserves_saved_scenario_key(self):
+        key = "Легкий коммерческий транспорт / Корпоративные авто"
+        label = "Лёгкий коммерческий транспорт / Корпоративные ТС"
+        self.app.session_state["scenario"] = {"quick_group": key, "quick_count": 8}
+        self.app.run()
+        self.assertIn(label, self.app.selectbox(key="scenario_widget_quick_group").options)
+        next(b for b in self.app.button if b.label.startswith("Перенести")).click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.session_state["scenario"][f"qty_input_{key}"], 40)
+        self.assertEqual(self.pdf.call_args.args[0]["fleet"][0][:2], (label, 40))
+
     def test_full_horizon_and_extra_fees(self):
         report = self.calculate(video_horizon=1, extra_capex=1000, extra_opex=200)
         self.assertEqual(tuple(round(x, 2) for x in report["monthly"][-1]), (1, 4881200, 229600, -4651600))
