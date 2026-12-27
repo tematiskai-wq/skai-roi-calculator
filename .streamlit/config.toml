@@ -1,6 +1,8 @@
 [theme]
 primaryColor = "#166EFF"
 baseRadius = "0.75rem"
+font = "TT Firs Neue, Arial, sans-serif"
+headingFontWeights = 600
 
 [theme.light]
 backgroundColor = "#F1F5F9"

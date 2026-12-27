@@ -82,10 +82,32 @@ def widget(page):
     print("Widget, Bitrix24 interface and mocked HTTP form passed")
 
 
+def check_fonts(page):
+    """Check actual rendered glyphs, since a CSS family may silently fall back."""
+    page.wait_for_function("""() => [...document.fonts].filter(
+        f => f.family.includes('TT Firs Neue') && f.status === 'loaded'
+    ).length === 2""")
+    page.evaluate("document.fonts.ready")
+    session = page.context.new_cdp_session(page)
+    try:
+        session.send("DOM.enable")
+        session.send("CSS.enable")
+        root = session.send("DOM.getDocument")["root"]["nodeId"]
+        for selector, face in [("h1", "TTFirsNeue-DemiBold"), (".skai-box small", "TTFirsNeue-Regular")]:
+            node = session.send("DOM.querySelector", {"nodeId": root, "selector": selector})["nodeId"]
+            fonts = session.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
+            assert any(f["isCustomFont"] and f["postScriptName"] == face and f["glyphCount"]
+                       for f in fonts), (selector, fonts)
+    finally:
+        session.detach()
+    assert not page.evaluate("""performance.getEntriesByType('resource').some(r => r.name.includes('TTFirsNeue-'))""")
+
+
 def manager(page, folder):
     page.set_viewport_size({"width": 1440, "height": 950})
     page.goto("http://127.0.0.1:8501/")
     expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    check_fonts(page)
     with page.expect_download() as save:
         page.get_by_text("Скачать PDF", exact=True).click()
     handout = folder / "express.pdf"
@@ -99,6 +121,7 @@ def manager(page, folder):
     download = page.locator(".st-key-download_report_pdf").get_by_text("Скачать PDF", exact=True)
     download.wait_for()
     expect(page.locator(".st-key-skai-result-project")).to_contain_text("585 600")
+    check_fonts(page)
     with page.expect_download() as save:
         download.click()
     pdf = folder / "skai.pdf"
@@ -137,6 +160,7 @@ def manager(page, folder):
 def mobile(page):
     page.goto("http://127.0.0.1:8501/")
     expect(page.locator(".skai-hero")).to_contain_text("37,2%")
+    check_fonts(page)
     page.get_by_text("Пропустить мастер и открыть калькулятор").click()
     page.locator(".st-key-download_report_pdf").wait_for()
     for width in [320, 390, 820, 1024]:

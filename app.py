@@ -9,6 +9,7 @@ import math
 from contextlib import contextmanager
 from html import escape
 from pathlib import Path
+from brand_fonts import font_css
 from report_pdf import build_report_pdf, build_quick_pdf
 from economics import VideoCase, dispatcher_budget, group_cases, normalized, scenarios
 from dashboard import CHECKS, SOURCES, fmt, headline, pct, pilot_program, priorities, quality, signed
@@ -440,7 +441,7 @@ table.skai-result-table {
     max-width: 960px;
     margin-inline: auto;
 }
-[data-testid="stMainBlockContainer"]:has(.st-key-skai-wizard, .st-key-skai-result-project) h1 {
+[data-testid="stMainBlockContainer"] h1 {
     font-size: clamp(1.65rem, 3.5vw, 2.65rem);
     letter-spacing: -0.035em;
 }
@@ -573,10 +574,11 @@ iframe[title="skai_nav_controller"] {
 }
 </style>""", unsafe_allow_html=True)
 
-# ==========================================
-# СПОСОБ 2: JS-ПЕРЕХВАТЧИК НАВИГАЦИИ (STREAMLIT CLOUD)
-# ==========================================
+if fonts := font_css():
+    st.html(f"<style>{fonts}</style>")
 st.html(Path(__file__).with_name("assets") / "dashboard.css")
+
+# СПОСОБ 2: JS-ПЕРЕХВАТЧИК НАВИГАЦИИ (STREAMLIT CLOUD)
 navigation_html = """
 <script>
 (function() {

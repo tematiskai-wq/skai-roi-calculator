@@ -58,6 +58,9 @@ class EconomicsTest(unittest.TestCase):
 
 class ApplicationTest(unittest.TestCase):
     def setUp(self):
+        fonts = patch("brand_fonts.font_css", return_value="")
+        fonts.start()
+        self.addCleanup(fonts.stop)
         self.app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=20)
         spy = patch("report_pdf.build_report_pdf", wraps=build_report_pdf)
         self.pdf = spy.start()
