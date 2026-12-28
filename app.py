@@ -1044,6 +1044,7 @@ def quick_view():
     months = scenario_widget(card.number_input, "Горизонт, мес.", "video_horizon", 36, min_value=1, max_value=120)
     with card.expander("Сценарии снижения потерь"):
         base = scenario_widget(st.slider, "Базовое снижение, %", "v_eff_acc", 40, min_value=0, max_value=100)
+        st.caption("Снижение потерь меняет срок окупаемости и чистый эффект. Порог зависит от затрат, потерь по вине водителей и горизонта.")
         spread = scenario_widget(st.slider, "Отклонение, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100)
     case = VideoCase(qty, combined * share / 100, qty * initial, qty * monthly, months)
     cases = scenarios(base / 100, spread / 100)
@@ -1061,7 +1062,7 @@ def quick_view():
                            icon=":material/download:", key="quick_pdf")
     with results:
         headline(results, case, cases, unit, breakdown=(damage, indirect, severe))
-        st.write(f"При снижении на 10% экономия до затрат составит **{fmt(case.annual_exposure * .1)} {unit} в год**.")
+        st.write(f"При снижении на {base}% экономия до затрат составит **{fmt(case.annual_exposure * base / 100)} {unit} в год**.")
         st.caption(check)
     st.subheader("Уточнить расчёт по группам")
     st.caption("Перенос заменит подробный расчёт. Число ДТП распределим по ожидаемой частоте в группах. "

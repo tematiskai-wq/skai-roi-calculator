@@ -101,6 +101,27 @@
   const mixLabel = c => c.mix.filter(g => g.count).map(g => g.type + " " + g.count).join(" · ");
   const breakdown = c => `Прямой ущерб ${money(c.damage)} · Косвенный ${money(c.indirect)} · Риск тяжёлых ДТП ${money(c.severe)}`;
 
+  // Time to recover the investment at the selected reduction. The threshold
+  // answers the inverse question, holding the requested horizon fixed.
+  function paybackTerm(c) {
+    if (!c.vehicles || c.loss === null || !c.months) return "—";
+    const monthlyNet = c.loss * c.base / 1200 - c.vehicles * videoMonthly;
+    if (monthlyNet <= 0) return "Не окупается";
+    const term = c.vehicles * videoKit / monthlyNet;
+    return (term < .05 ? "<0,1" : term.toLocaleString("ru-RU", {
+      minimumFractionDigits:1, maximumFractionDigits:1
+    })) + " мес.";
+  }
+
+  function comparison(c) {
+    if (c.threshold === null || c.threshold > 100) return conclusion(c);
+    const gap = c.base - c.threshold;
+    if (Math.abs(gap) < 1e-9) return "В этом сценарии экономия равна затратам.";
+    if (Math.abs(gap) < .05) return gap < 0 ? "До порога не хватает менее 0,1 п. п." : "Снижение чуть выше порога.";
+    const delta = Math.abs(gap).toLocaleString("ru-RU", {maximumFractionDigits:1});
+    return gap < 0 ? `До порога не хватает ${delta} п. п.` : `Снижение выше порога на ${delta} п. п.`;
+  }
+
   function conclusion(c) {
     if (c.loss === null) return "Уточните данные за год, чтобы рассчитать порог окупаемости.";
     if (c.total === null) return "Укажите срок расчёта от 1 до 120 месяцев.";
@@ -182,9 +203,9 @@
                   <button class="link" id="fromMix" hidden>Вернуть оценку по группам</button>
                   <div class="skai-estimate" id="derivation">
                     <div class="skai-estimate-title">ДТП на 100 ТС в год</div>
-                    <div class="skai-estimate-info">Значения для примера. Нажмите на группу, чтобы увидеть расчёт.</div>
+                    <div class="skai-estimate-info">Частота и ущерб после страховых выплат приведены для примера. Нажмите на группу, чтобы увидеть расчёт.</div>
                     ${groupDetails}
-                    ${figures([["ДТП за год","fleetCount"],["ДТП на 100 ТС","fleetRate"],["Ущерб по группам","fleetDamage"]])}
+                    ${figures([["ДТП за год","fleetCount"],["ДТП на 100 ТС","fleetRate"],["В среднем за ДТП","fleetAverage"],["Ущерб по группам","fleetDamage"]])}
                     <div id="mixNote" class="skai-estimate-info"></div>
                   </div>
                 </details>
@@ -259,9 +280,10 @@
       </div>
       <div id="payback" hidden>
         <p id="paybackNotice" role="status" hidden></p>
-        <article class="result" id="target">
-          <div><h2>Порог окупаемости</h2><strong id="threshold" class="mint" aria-live="polite"></strong></div>
-          <div><h3 id="interpretation"></h3><p class="note" id="goal"></p></div>
+        <article class="result" id="target" aria-live="polite">
+          <div><h2>Срок окупаемости</h2><strong id="term"></strong><p id="reduction"></p></div>
+          <div><h2><span id="limitLabel"></span> —&nbsp;<span id="threshold"></span></h2>
+            <p id="interpretation"></p><p class="note" id="goal"></p></div>
         </article>
         <div class="cards breakdown">
           <article>
@@ -276,6 +298,7 @@
               <div class="bounds">
                 <label for="base">Базовое снижение <output id="baseLabel"></output></label>
                 <input type="range" id="base" min="0" max="100" value="40">
+                <p class="hint">Снижение потерь меняет срок окупаемости и чистый эффект. Порог зависит от затрат, потерь по вине водителей и срока расчёта.</p>
                 <label for="spread">Отклонение от базы <output id="spreadLabel"></output></label>
                 <input type="range" id="spread" min="0" max="100" value="20">
               </div>
@@ -422,10 +445,15 @@
       !c.requiredDamage ? "При нулевой доле вины или нулевом снижении потерь экономии от предотвращения ДТП нет." :
       `При снижении на ${c.base}% внедрение окупится, если потери до учёта вины составляют от ${money(c.requiredDamage)} на ТС в год. В расчёте — ${actual}.`);
     text("context", breakdown(c) + ". Суммы за год до учёта вины.");
+    const term = paybackTerm(c);
+    text("term", term);
+    el("term").classList.toggle("long", term.length > 10);
+    el("term").classList.toggle("warning", c.scenarios[1].net < -1e-7);
+    el("term").classList.toggle("mint", c.scenarios[1].net !== null && c.scenarios[1].net >= -1e-7);
+    text("reduction", `При снижении потерь на ${c.base}%`);
+    text("limitLabel", c.months ? `Порог за ${c.months} мес.` : "Порог окупаемости");
     text("threshold", percent(c.threshold));
-    el("threshold").classList.toggle("long", el("threshold").textContent.length > 7);
-    el("threshold").classList.toggle("warning", !c.total || !c.loss || c.threshold > c.base);
-    text("interpretation", conclusion(c));
+    text("interpretation", comparison(c));
     text("goal", c.total === null ? "" : `Цель — ${money(c.target)} в год · Затраты за весь срок — ${money(c.total)}`);
     text("effectTitle", c.months ? `Чистый эффект за ${c.months}\u00a0мес.` : "Чистый эффект");
     text("baseLabel", c.base + "%");
@@ -487,9 +515,13 @@
     line(roi ? "Окупится ли видеоаналитика?" : "Потери автопарка от ДТП",36,96,29,ink,true);
     wrap(`${c.example ? "Пример · " : ""}${c.vehicles} ТС · ${mixLabel(c)}`,36,113,548,11,muted);
     box(36,140,548,123,ink,18);
-    line(roi ? "Порог окупаемости" : "Потери по вине водителей",56,167,16,"#ffffff",true);
-    line(roi ? percent(c.threshold) : money(c.loss) + " в год",56,208,37,
-      roi && (c.threshold > c.base || !c.loss || !c.total) ? "#ffd574" : "#71f7b7",true,502);
+    line(roi ? `Срок окупаемости при снижении на ${c.base}%` : "Потери по вине водителей",56,167,16,"#ffffff",true);
+    line(roi ? paybackTerm(c) : money(c.loss) + " в год",56,208,37,
+      roi && c.scenarios[1].net < -1e-7 ? "#ffd574" : "#71f7b7",true,roi ? 280 : 502);
+    if (roi) {
+      line(`Порог за ${c.months} мес.`,386,167,16,"#ffffff",true,174);
+      line(percent(c.threshold),386,208,34,"#ffffff",true,174);
+    }
     line(roi ? `Необходимая экономия — ${money(c.target)} в год` : `На одно ТС — ${money(c.loss/c.vehicles)} в год`,56,240,15,"#a7d6ff",true,502);
     const rows = [
       ["Потери до учёта вины",money(c.combined)],
@@ -693,9 +725,11 @@
         });
         text("fleetCount", decimal(c.count));
         text("fleetRate", available ? ratio(c.count * 100 / vehicles) : "—");
+        text("fleetAverage", available && c.count ? money(Math.round(estimate.direct * scale) / c.count) : "—");
         text("fleetDamage", available ? money(estimate.direct * scale) : "—");
         text("mixNote", (stated ? "Указанное число ДТП распределяем между группами с учётом их размера и частоты из примера." :
           "Число ТС в группе умножаем на частоту и делим на 100. Дробное число ДТП — среднее за год.") +
+          (available && c.count ? " Средний ущерб за ДТП равен сумме прямого ущерба по группам, делённой на число ДТП." : "") +
           (customUnit ? " Для расчёта используем вашу сумму на ТС. Группы показаны для сравнения." : ""));
         text("indirectCount", decimal(c.count));
         text("indirectTotal", money(c.indirect));

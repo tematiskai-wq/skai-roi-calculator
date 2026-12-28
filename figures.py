@@ -1,6 +1,7 @@
 """Compact, Russian-language breakdowns for the sales calculator."""
 
 from html import escape
+from math import isfinite
 
 from dashboard import fmt, pct, signed
 from economics import PRESETS, expected_accidents
@@ -53,15 +54,18 @@ def group_details(mix, expected, actual, modeled, exchange, unit, *, custom):
     totals = figures(
         ("Ожидается за год" if actual is None else "Указано за год", f"{number(incidents, 3)} ДТП"),
         ("ДТП на 100 ТС", ratio(incidents * 100 / count)),
+        ("В среднем за ДТП", money(modeled * exchange / incidents, unit) if incidents else "—"),
         ("Ущерб по группам" if custom else "Прямой ущерб", money(modeled * exchange, unit)),
     )
     note = ("Число ТС в группе умножаем на частоту и делим на 100. Дробное число ДТП — среднее за год."
             if actual is None else "Указанное число ДТП распределяем между группами с учётом их размера и частоты из примера.")
+    if incidents:
+        note += " Средний ущерб за ДТП равен сумме прямого ущерба по группам, делённой на число ДТП."
     if custom:
         note += " Для расчёта используем вашу сумму на ТС. Группы показаны для сравнения."
     return (
         '<div class="skai-estimate"><div class="skai-estimate-title">ДТП на 100 ТС в год</div>'
-        '<div class="skai-estimate-info">Значения для примера. Нажмите на группу, чтобы увидеть расчёт.</div>'
+        '<div class="skai-estimate-info">Частота и ущерб после страховых выплат приведены для примера. Нажмите на группу, чтобы увидеть расчёт.</div>'
         + "".join(cards) + totals +
         f'<div class="skai-estimate-info">{note}</div></div>'
     )
@@ -87,25 +91,44 @@ def grouped_input_style(values):
     return '<style>@supports (content:"0" / ""){' + "".join(rules) + '}</style>'
 
 
+def comparison(case, rate):
+    """Compare the unrounded scenario with the reduction needed for the chosen horizon."""
+    if not case.cost:
+        return "Проверьте затраты на внедрение."
+    if not case.annual_exposure:
+        return "Нет потерь, за счёт которых можно покрыть затраты."
+    if case.threshold > 1:
+        return "Даже снижение на 100% не покроет затраты за этот срок."
+    gap = (rate - case.threshold) * 100
+    if abs(gap) < 1e-9:
+        return "В этом сценарии экономия равна затратам."
+    if abs(gap) < .05:
+        return "До порога не хватает менее 0,1 п. п." if gap < 0 else "Снижение чуть выше порога."
+    delta = number(abs(gap), 1)
+    return f"До порога не хватает {delta} п. п." if gap < 0 else f"Снижение выше порога на {delta} п. п."
+
+
 def headline(container, case, cases, currency, *, breakdown, scoring=False, attributed=False):
     if not case.vehicles:
         container.info("Для оценки видеоаналитики выберите группы в разделе «Модули».")
         return
+    base = cases[1][1]
+    months = case.payback(base)
+    term = f"{months:.1f} мес.".replace(".", ",", 1) if isfinite(months) else "Не окупается"
     if not case.cost:
-        explanation = "Указаны нулевые затраты. Проверьте стоимость оборудования и подписки."
-    elif not case.annual_exposure:
-        explanation = "Нет доступных потерь. Экономия от предотвращения ДТП не покроет затраты."
-    elif case.threshold > 1:
-        explanation = "Даже полное устранение этих потерь не покроет затраты за выбранный срок."
-    elif case.threshold > cases[1][1]:
-        explanation = f"При снижении потерь на {cases[1][1]:.0%} затраты не окупятся за {case.months} мес. Нужен более высокий результат."
-    else:
-        explanation = f"Такое снижение потерь по вине водителей покроет затраты за {case.months} мес."
-    color = "#ffd369" if case.threshold > cases[1][1] else "#76ffbc"
+        term = "Нет затрат"
+    elif 0 < months < .05:
+        term = "<0,1 мес."
+    status = "met" if case.cost and case.net(base) >= -1e-7 else "short"
+    compact = " compact" if len(term) > 10 else ""
     scope = " после скоринга" if scoring else ""
     container.markdown(
-        f'<div class="skai-hero"><div>Порог окупаемости<b style="color:{color}">{pct(case.threshold)}</b></div>'
-        f'<div>{explanation}<small>Цель — {fmt(case.annual_target)} {currency} в год</small></div></div>',
+        f'<div class="skai-hero" aria-live="polite"><div>Срок окупаемости'
+        f'<b class="skai-term {status}{compact}">{escape(term)}</b>'
+        f'<small>При снижении потерь на {base:.0%}</small></div>'
+        f'<div><div class="skai-threshold">Порог за {case.months}&nbsp;мес. —&nbsp;{escape(pct(case.threshold))}</div>'
+        f'<div class="skai-comparison">{comparison(case, base)}</div>'
+        f'<small>Цель — {fmt(case.annual_target)} {currency} в год</small></div></div>',
         unsafe_allow_html=True,
     )
     left, right = container.columns([1.25, 1])

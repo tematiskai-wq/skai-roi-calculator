@@ -143,23 +143,33 @@ def web_calculators(page, folder):
     expect(page.locator("#equipment,#subscription")).to_have_count(0)
     expect(page.locator("#goal")).to_contain_text("3 440 000 ₽")
     expect(page.locator("#damageCheck")).to_contain_text("307 143 ₽")
+    expect(page.locator("#term")).to_have_text("61,0 мес.")
+    expect(page.locator("#interpretation")).to_contain_text("не хватает 12,5 п. п.")
     for i, amount in enumerate(["−6 389 033 ₽", "−2 458 065 ₽", "+1 472 902 ₽"]):
         expect(page.locator(f"#net{i}")).to_have_text(amount)
     bars = [e.bounding_box() for e in page.locator(".scale i").all()]
     for negative in bars[:2]:
         assert abs(negative["x"] + negative["width"] - bars[2]["x"]) < 1
     page.locator("#months").fill("12")
+    expect(page.locator("#term")).to_have_text("61,0 мес.")
     expect(page.locator("#net1")).to_have_text("−4 819 355 ₽")
     expect(page.locator("#threshold")).to_have_text("113,6%")
     expect(page.locator("#interpretation")).to_contain_text("не покроет")
     page.locator("#months").fill("0")
+    expect(page.locator("#term")).to_have_text("—")
     expect(page.locator("#pdf")).to_be_disabled()
     expect(page.locator("#threshold")).to_have_text("—")
     page.locator("#months").fill("36")
     page.locator("#payback summary").click()
     page.locator("#base").fill("0")
+    expect(page.locator("#term")).to_have_text("Не окупается")
+    expect(page.locator("#threshold")).to_have_text("52,5%")
     expect(page.locator("#damageCheck")).to_contain_text("экономии от предотвращения ДТП нет")
     page.locator("#base").fill("60")
+    expect(page.locator("#term")).to_have_text("28,9 мес.")
+    expect(page.locator("#interpretation")).to_contain_text("выше порога на 7,5 п. п.")
+    expect(page.locator("#threshold")).to_have_text("52,5%")
+    expect(page.locator("#net1")).to_have_text("+1 472 902 ₽")
     expect(page.locator("#net2")).to_have_text("+5 403 869 ₽")
     page.locator("#edit").click()
     page.locator("#fleet").fill("1000")
@@ -194,6 +204,7 @@ def dynamic_damage(page):
     expect(page.locator(".skai-group strong")).to_have_text(["16", "20", "17,5", "12", "10", "8"])
     expect(page.locator("#fleetRate")).to_have_text("15,85")
     expect(page.locator("#fleetCount")).to_have_text("6,34")
+    expect(page.locator("#fleetAverage")).to_have_text("1 272 397 ₽")
     page.locator("#group0 summary").click()
     expect(page.locator("#groupCount0")).to_have_text("3,2")
     expect(page.locator("#groupDamage0")).to_have_text("4 960 000 ₽")
@@ -208,6 +219,7 @@ def dynamic_damage(page):
     page.locator("#actualEvents").fill("-1")
     expect(page.locator("#pdf")).to_be_disabled()
     page.locator("#actualEvents").fill("0")
+    expect(page.locator("#fleetAverage")).to_have_text("—")
     assert amount() == "0"
     expect(page.locator("#loss")).to_have_text("653 333 ₽")
     page.locator("#actualEvents").fill("8")
@@ -351,7 +363,7 @@ def check_card_spacing(page, *, quick):
     assert len(cards) == 3
     if quick:
         cards.insert(0, page.locator(".st-key-skai-card-quick"))
-        cards.append(page.get_by_text("При снижении на 10% экономия до затрат"))
+        cards.append(page.get_by_text("При снижении на 40% экономия до затрат"))
     boxes = [card.bounding_box() for card in cards]
     for upper, lower in zip(boxes, boxes[1:]):
         gap = lower["y"] - upper["y"] - upper["height"]
@@ -377,6 +389,7 @@ def mobile(page):
     page.locator(".skai-group summary").first.click()
     expect(page.locator(".skai-group[open]")).to_contain_text("4 960 000 ₽")
     expect(page.locator(".skai-estimate")).to_contain_text("15,85")
+    expect(page.locator(".skai-estimate")).to_contain_text("1 272 397 ₽")
     page.get_by_text("Косвенный ущерб и тяжёлые ДТП", exact=True).first.click()
     expect(page.locator(".st-key-skai-card-quick")).to_contain_text("68 326 ₽")
     expect(page.locator(".st-key-skai-card-quick")).to_contain_text("0,344")
@@ -386,6 +399,20 @@ def mobile(page):
         assert page.locator(".skai-estimate,.skai-group,.skai-figures").evaluate_all(
             "els=>els.every(e=>e.scrollWidth<=e.clientWidth+1)")
     page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_text("Сценарии снижения потерь", exact=True).first.click()
+    slider = page.get_by_role("slider", name="Базовое снижение, %")
+    expect(page.locator(".skai-term")).to_have_text("61,0 мес.")
+    slider.focus()
+    for _ in range(20):
+        page.keyboard.press("ArrowRight")
+    expect(page.locator(".skai-term")).to_have_text("28,9 мес.")
+    expect(page.get_by_text("При снижении на 60% экономия до затрат")).to_contain_text("3 930 967")
+    expect(page.locator(".skai-comparison")).to_contain_text("выше порога на 7,5 п. п.")
+    expect(page.locator(".skai-threshold")).to_contain_text("52,5%")
+    expect(page.locator(".skai-bar-row").nth(1)).to_contain_text("+1 472 902")
+    slider.press("Home")
+    expect(page.locator(".skai-term")).to_have_text("Не окупается")
+    expect(page.locator(".skai-threshold")).to_contain_text("52,5%")
     page.get_by_text("Пропустить мастер и открыть калькулятор").click()
     page.locator(".st-key-download_report_pdf").wait_for()
     expect(page.locator(".st-key-skai-result-priority")).to_contain_text("С каких ТС начать")

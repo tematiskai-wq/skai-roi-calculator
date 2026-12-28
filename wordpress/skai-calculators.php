@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SKAI — калькуляторы автопарка
  * Description: Добавляет шорткод [skai_calculator] для оценки потерь от ДТП и окупаемости видеоаналитики.
- * Version: 1.1.1
+ * Version: 1.2.0
  * Requires PHP: 7.4
  * Author: SKAI
  */
@@ -21,7 +21,7 @@ add_shortcode( 'skai_calculator', static function ( $atts ) {
         'skai-calculators',
         plugins_url( 'web/skai-calculator.js', __FILE__ ),
         array(),
-        '1.1.1',
+        '1.2.0',
         true
     );
 

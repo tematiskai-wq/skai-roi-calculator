@@ -114,11 +114,13 @@ footer .link {flex:none}
 .compact #pricing h2 {display:none}
 #payback {display:grid;gap:var(--gap);margin-top:var(--gap)}
 #paybackNotice,#pdfStatus {color:#774407;background:#fff2d6;padding:12px 18px;border-radius:12px;font-size:16px}
-#target {display:grid;grid-template-columns:minmax(25%,auto) 1fr;align-items:center;
+#target {display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr);align-items:center;
   gap:clamp(22px,3.6cqw,49px);padding-block:clamp(20px,2.1cqw,29px)}
 #target h2 {font-size:clamp(21px,1.85cqw,26px)}
-#target strong {display:block;margin-top:8px;font-size:clamp(50px,6.1cqw,86px);line-height:.96;letter-spacing:-.045em}
-#target .long {font-size:clamp(32px,3cqw,44px)}
+#target strong {display:block;margin-top:8px;font-size:clamp(39px,5.1cqw,72px);line-height:1.04;letter-spacing:-.04em}
+#target .long {font-size:clamp(26px,3.2cqw,44px)}
+#target #interpretation {color:white}
+.bounds p.hint {margin-bottom:14px}
 #target > div+div {border-left:2px solid #47658a;padding:6px 0 6px clamp(22px,3.6cqw,49px)}
 #target p {margin-top:12px;color:#90d3ff;font-size:clamp(16px,1.4cqw,20px)}
 .breakdown {grid-template-columns:minmax(0,1.22fr) minmax(0,1fr)}
@@ -184,8 +186,8 @@ form .choice {align-items:start}
   #pricing {gap:16px}
   #target {grid-template-columns:minmax(0,1fr);gap:16px}
   #target > div+div {border:0;border-top:1px solid #47658a;padding:16px 0 0}
-  #target strong {font-size:clamp(52px,12cqw,68px)}
-  #target .long {font-size:36px}
+  #target strong {font-size:clamp(36px,11cqw,60px)}
+  #target .long {font-size:clamp(24px,7cqw,36px)}
   #chart {font-size:clamp(15px,4.25cqw,21px)}
   .bar-row {grid-template-columns:2.5em 1fr 7.1em;min-height:2.35em}
   #audit .cta {margin-top:6px}

@@ -12,11 +12,16 @@
     line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
 .skai-hero {
-    display:grid; grid-template-columns: minmax(28%, auto) 1fr; gap: 2rem;
-    align-items:center; background:radial-gradient(ellipse at 78% 22%,#23476b3b,transparent 64%),linear-gradient(145deg,#0d1b2e,#12253a); color:white; font-size:clamp(1rem, 1.45vw, 1.4rem); font-weight:600;
+    display:grid; grid-template-columns: minmax(0,.91fr) minmax(0,1.09fr); gap:clamp(1.25rem,2vw,2rem);
+    align-items:center; background:radial-gradient(ellipse at 78% 22%,#23476b3b,transparent 64%),linear-gradient(145deg,#0d1b2e,#12253a); color:white; font-size:clamp(1rem, 1.28vw, 1.25rem); font-weight:600;
 }
-.skai-hero > div+div {border-left:2px solid #536a90; padding-left:2rem}
-.skai-hero b {display:block; font-size:clamp(2.4rem, 5vw, 4.5rem); letter-spacing:-.05em;line-height:1.07}
+.skai-hero > div+div {border-left:2px solid #536a90; padding-left:clamp(1.25rem,2vw,2rem)}
+.skai-hero b {display:block; margin-top:.4rem; font-size:clamp(2.25rem, 3.65vw, 3.5rem); letter-spacing:-.04em;line-height:1.07}
+.skai-hero b.compact {font-size:clamp(1.45rem, 2.45vw, 2.15rem)}
+.skai-term.met {color:#76ffbc}
+.skai-term.short {color:#ffd369}
+.skai-threshold {font-size:1.18em; letter-spacing:-.02em}
+.skai-comparison {margin-top:.4rem; font-weight:400; font-size:.94em}
 .skai-hero small {display:block; color:#8dd3ff; font-size:.94em; margin-top:.6rem}
 .skai-box {color:var(--skai-muted)}
 .skai-box h4 {padding:0 0 .6rem; color:light-dark(#162e48,#fff); font-size:1.38rem}
@@ -64,6 +69,7 @@
 .stApp [data-testid="stMain"] h3 {scroll-margin-top:5rem}
 @media (min-width: 761px) {
     .skai-hero {margin-bottom:.85rem}
+    .skai-box {margin-bottom:.85rem}
     /* With the sidebar open, a tablet may leave less than 500 px for both columns. */
     .stApp [data-testid="stColumn"]:has(.st-key-skai-card-quick) {min-width:min(100%,20rem)}
     .stApp [data-testid="stHorizontalBlock"]:has(.st-key-skai-card-quick) > [data-testid="stColumn"]:last-child {

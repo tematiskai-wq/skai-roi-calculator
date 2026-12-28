@@ -8,6 +8,7 @@ from streamlit.testing.v1 import AppTest
 from economics import (DEFAULT_FLEET, PRESETS, VideoCase, dispatcher_budget, fleet_estimate,
                        group_cases, normalized, resize_fleet, rollout, scenarios, video_tariff)
 from report_pdf import build_report_pdf
+from figures import comparison
 
 
 class EconomicsTest(unittest.TestCase):
@@ -28,6 +29,20 @@ class EconomicsTest(unittest.TestCase):
         self.assertEqual([rate for _, rate in scenarios(.4, 1)], [0, .4, 1])
         self.assertAlmostEqual(self.case.payback(.8), 17.69, places=2)
         self.assertTrue(math.isinf(self.case.payback(.1)))
+
+    def test_base_changes_time_to_recover_cost_while_horizon_sets_threshold(self):
+        case = self.case
+        self.assertAlmostEqual(case.payback(case.threshold), case.months)
+        self.assertIn("равна затратам", comparison(case, case.threshold))
+        self.assertIn("не хватает", comparison(case, case.threshold - .01))
+        self.assertIn("выше порога", comparison(case, case.threshold + .01))
+        self.assertGreater(case.payback(.4), case.months)
+        self.assertLess(case.payback(.6), case.months)
+        shorter = VideoCase(case.vehicles, case.annual_exposure, case.initial, case.monthly, 12)
+        self.assertEqual(shorter.payback(.6), case.payback(.6))
+        self.assertGreater(shorter.threshold, case.threshold)
+        self.assertIn("не покроет", comparison(shorter, 1))
+        self.assertIn("Нет потерь", comparison(VideoCase(5, 0, 100, 1, 12), .6))
 
     def test_minimum_annual_damage(self):
         case = self.case
