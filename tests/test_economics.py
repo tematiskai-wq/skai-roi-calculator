@@ -96,7 +96,8 @@ class ApplicationTest(unittest.TestCase):
         settings = {"module_Базовый Мониторинг": False}
         if not mixed:
             # Keep the older two-group video scenario as a direct-loss control.
-            settings.update(calc_mode="Прямой экономический эффект (Классический)", include_total_loss=False)
+            settings.update(calc_mode="Прямой экономический эффект (Классический)", include_total_loss=False,
+                            driver_fault_pct=70, v_eff_acc=40)
             for i, name in enumerate(PRESETS):
                 settings[f"qty_input_{name}"] = (30, 10, 15, 0, 0, 0)[i]
                 settings[f"va_target_{name}"] = i < 2
@@ -118,19 +119,31 @@ class ApplicationTest(unittest.TestCase):
 
     def test_transfer_quick(self):
         self.app.run()
+        self.assertEqual(self.app.slider(key="scenario_widget_driver_fault_pct").value, 80)
+        self.assertEqual(self.app.slider(key="scenario_widget_v_eff_acc").value, 70)
         next(b for b in self.app.button if b.label.startswith("Перенести")).click().run()
         self.assertFalse(self.app.exception)
         report = self.pdf.call_args.args[0]
         self.assertEqual(report["fleet_size"], 40)
         self.assertEqual(len(report["fleet"]), 6)
-        self.assertEqual(tuple(round(x, 2) for x in report["monthly"][-1]), (36, 10320000, 7861934.72, -2458065.28))
-        self.assertIn("52,5%", report["threshold"])
+        self.assertEqual(tuple(round(x, 2) for x in report["monthly"][-1]), (36, 10320000, 15723869.45, 5403869.45))
+        self.assertIn("45,9%", report["threshold"])
+
+    def test_custom_percentages_survive_transfer(self):
+        self.app.run()
+        self.app.slider(key="scenario_widget_driver_fault_pct").set_value(60).run()
+        self.app.slider(key="scenario_widget_v_eff_acc").set_value(0).run()
+        next(b for b in self.app.button if b.label.startswith("Перенести")).click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.slider(key="scenario_widget_driver_fault_pct").value, 60)
+        self.assertEqual(self.app.slider(key="scenario_widget_v_eff_acc").value, 0)
+        self.assertEqual(self.pdf.call_args.args[0]["monthly"][-1][2], 0)
 
     def test_components_and_mileage(self):
         for indirect, severe in [(True, True), (True, False), (False, True), (False, False)]:
             report = self.calculate(mixed=True, include_total_loss=severe, video_include_hidden_losses=indirect)
             combined = 8067000 + indirect * 6.34 * 68326 + severe * 2500000 * 3480000 / 10125000
-            expected = combined * .7 * .4 * 3 - 10320000
+            expected = combined * .8 * .7 * 3 - 10320000
             self.assertAlmostEqual(report["direct_cases"][1][2], expected)
             if indirect:
                 self.assertAlmostEqual(report["monthly"][-1][3], expected)
@@ -159,7 +172,7 @@ class ApplicationTest(unittest.TestCase):
         next(b for b in self.app.button if b.label.startswith("Перенести")).click().run()
         self.assertFalse(self.app.exception)
         combined = 9250000 + 4 * 68326 + 2500000 * 3480000 / 10125000
-        self.assertAlmostEqual(self.pdf.call_args.args[0]["monthly"][-1][3], combined * .7 * .4 * 3 - 10320000)
+        self.assertAlmostEqual(self.pdf.call_args.args[0]["monthly"][-1][3], combined * .8 * .7 * 3 - 10320000)
 
     def test_automatic_damage_and_explicit_zero(self):
         self.app.session_state["scenario"] = {"include_total_loss": False, "video_include_hidden_losses": False}
@@ -189,7 +202,7 @@ class ApplicationTest(unittest.TestCase):
         self.assertFalse(self.app.exception)
         report = self.pdf.call_args.args[0]
         self.assertEqual(report["fleet_size"], 8)
-        self.assertAlmostEqual(report["direct_cases"][1][2], (2800000 * .7 * .4 * 3 - 2064000) * 6.13)
+        self.assertAlmostEqual(report["direct_cases"][1][2], (2800000 * .8 * .7 * 3 - 2064000) * 6.13)
 
     def test_expected_vs_fixed_incidents(self):
         self.calculate()

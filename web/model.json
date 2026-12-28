@@ -1,4 +1,6 @@
 {
+  "driverFaultPct": 80,
+  "baseReductionPct": 70,
   "videoKit": 150000,
   "videoMonthly": 3000,
   "downtimeDays": 14,

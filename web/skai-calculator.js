@@ -246,8 +246,8 @@
           <div>
             <div class="line"><label for="share">Доля ущерба по вине водителей</label>
               <label class="choice"><input type="checkbox" id="unknownShare">Не знаю</label></div>
-            <div class="controls"><input id="share" value="70" inputmode="numeric" maxlength="3">%</div>
-            <input id="range" type="range" aria-label="Доля ущерба, %" min="0" max="100" value="70">
+            <div class="controls"><input id="share" value="${model.driverFaultPct}" inputmode="numeric" maxlength="3">%</div>
+            <input id="range" type="range" aria-label="Доля ущерба, %" min="0" max="100" value="${model.driverFaultPct}">
           </div>
           <p class="hint with-icon">${icon("info")} <span id="assumption"></span></p>
         </article>
@@ -297,7 +297,7 @@
               <summary class="link">${icon("sliders")} Изменить сценарии</summary>
               <div class="bounds">
                 <label for="base">Базовое снижение <output id="baseLabel"></output></label>
-                <input type="range" id="base" min="0" max="100" value="40">
+                <input type="range" id="base" min="0" max="100" value="${model.baseReductionPct}">
                 <p class="hint">Снижение потерь меняет срок окупаемости и чистый эффект. Порог зависит от затрат, потерь по вине водителей и срока расчёта.</p>
                 <label for="spread">Отклонение от базы <output id="spreadLabel"></output></label>
                 <input type="range" id="spread" min="0" max="100" value="20">

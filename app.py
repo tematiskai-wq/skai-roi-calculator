@@ -684,6 +684,10 @@ MODULE_TARGET_PREFIXES = {
 }
 available_modules = [*MODULE_TARGET_PREFIXES, "Сервис аналитики и реагирования"]
 
+video_defaults = {
+    "driver_fault_pct": MODEL["driverFaultPct"],
+    "v_eff_acc": MODEL["baseReductionPct"],
+}
 money_defaults = {
     "quick_damage": None, "quick_unit_damage": None, "extra_capex": 0, "extra_opex": 0,
     "pilot_before_damage": 0, "pilot_reference_damage": 0,
@@ -782,9 +786,10 @@ def parse_config(payload):
     else:
         raise ValueError("неподдерживаемая версия конфигурации")
 
-    # Older files omitted the original defaults.
-    validated = ({"insurance_discount": 20, "include_total_loss": True, "v_eff_acc": 80}
-                 if payload.get("version") not in ("1.6", "1.7") else {})
+    # Earlier exports omitted unchanged percentages. Restore the values in use then.
+    validated = {"driver_fault_pct": 70, "v_eff_acc": 40}
+    if payload.get("version") not in ("1.6", "1.7"):
+        validated.update(insurance_discount=20, include_total_loss=True, v_eff_acc=80)
     for key, value in fields.items():
         if key in boolean_defaults:
             if type(value) is not bool:
@@ -838,6 +843,8 @@ def scenario_widget(render, label, setting, default=None, **options):
             default = money_defaults[setting]
         options.setdefault("min_value", 0.0)
         options.setdefault("format", "%.2f")
+    elif setting in video_defaults and default is None:
+        default = video_defaults[setting]
     elif setting in boolean_defaults and default is None:
         default = boolean_defaults[setting]
     elif setting in choice_settings:
@@ -921,7 +928,8 @@ with st.sidebar.expander("Сохранение и загрузка параме�
                     st.success("Сценарий загружен. Проверьте данные в мастере.")
                 else:
                     st.success("Сценарий загружен. Проверьте параметры в боковой панели.")
-    export_payload = {"version": "1.7", "view": "quick" if st.session_state["quick"] else "detail", "money_currency": "RUB", "settings": scenario.copy()}
+    export_payload = {"version": "1.7", "view": "quick" if st.session_state["quick"] else "detail",
+                      "money_currency": "RUB", "settings": video_defaults | scenario}
     st.download_button(
         label="Скачать сценарий (.json)",
         data=json.dumps(export_payload, ensure_ascii=False, indent=2, allow_nan=False),
@@ -1040,10 +1048,10 @@ def quick_view():
         st.caption("Исключите статьи, если они уже вошли в ваши данные. Проверьте стоимость простоя и риск по истории парка.")
     st.html(grouped_input_style(display_values))
     combined = damage + indirect + severe
-    share = scenario_widget(card.slider, "Доля ущерба по вине водителей, %", "driver_fault_pct", 70, min_value=0, max_value=100)
+    share = scenario_widget(card.slider, "Доля ущерба по вине водителей, %", "driver_fault_pct", min_value=0, max_value=100)
     months = scenario_widget(card.number_input, "Горизонт, мес.", "video_horizon", 36, min_value=1, max_value=120)
     with card.expander("Сценарии снижения потерь"):
-        base = scenario_widget(st.slider, "Базовое снижение, %", "v_eff_acc", 40, min_value=0, max_value=100)
+        base = scenario_widget(st.slider, "Базовое снижение, %", "v_eff_acc", min_value=0, max_value=100)
         st.caption("Снижение потерь меняет срок окупаемости и чистый эффект. Порог зависит от затрат, потерь по вине водителей и горизонта.")
         spread = scenario_widget(st.slider, "Отклонение, п. п.", "video_sensitivity_pp", 20, min_value=0, max_value=100)
     case = VideoCase(qty, combined * share / 100, qty * initial, qty * monthly, months)
@@ -1222,7 +1230,7 @@ with fleet_step.section("Дополнительно · Оснащение пар
     ) == GPS_OPTIONS[1]
 
 with risk_step.section("Дополнительно · Предотвратимые и тяжёлые ДТП", "risk-assumptions"):
-    driver_fault_slider = risk_step.input("slider", "Доля ущерба по вине водителей компании, %", "driver_fault_pct", 70,
+    driver_fault_slider = risk_step.input("slider", "Доля ущерба по вине водителей компании, %", "driver_fault_pct",
                                           min_value=0, max_value=100, step=1,
                                           help="Используйте долю суммы ущерба, а не количества ДТП. Для оценки числа предотвращённых ДТП предполагается одинаковая средняя тяжесть.")
     fault_ratio = driver_fault_slider / 100
@@ -1384,7 +1392,7 @@ video_name = "Видеоаналитика"
 with modules_step.section("Модуль: Видеоаналитика", "module-video"):
     if video_name not in selected_modules:
         modules_step.caption("Параметры используются для сравнения сценариев в блоке оценки видеоаналитики.")
-    acc_eff = modules_step.input("slider", "Сценарное снижение потерь от ДТП (%)", "v_eff_acc", 40, min_value=0, max_value=100,
+    acc_eff = modules_step.input("slider", "Сценарное снижение потерь от ДТП (%)", "v_eff_acc", min_value=0, max_value=100,
                                  step=1, help="Процент относится к ДТП, на которые модуль может повлиять. Подставьте оценку из своего пилота, если данных достаточно.") / 100
     unit_capex, unit_opex = video_tariff(KZT_PER_RUB if currency_choice == KZT else 1)
     groups, count = module_targets(video_name)
@@ -2466,7 +2474,7 @@ with method_section.expander("Методология и математическ
     )
 
 with method_section.expander("Обоснование показателей эффективности и источники данных"):
-    st.markdown("""
+    st.markdown(f"""
     ### Из чего складывается прогноз
 
     Значения по умолчанию — сценарные допущения. Для расчёта по конкретному парку используйте
@@ -2495,8 +2503,8 @@ with method_section.expander("Обоснование показателей эф
       на среднее число работающих ТС за тот же период и умножьте на 100. Учитывайте разницу в пробеге.
       [Данные Банка России по ОСАГО](https://www.cbr.ru/statistics/insurance/osago/) отражают выплаты
       по договорам. По ним нельзя напрямую оценить все ДТП с расходами вашего парка.
-    * <span id="just-accidents"></span>**Видеоаналитика.** Стартовое допущение — снижение на 40%
-      среди ДТП, на которые модуль способен повлиять. Для прогноза по парку сначала выделите
+    * <span id="just-accidents"></span>**Видеоаналитика.** В примере на долю водителей приходится {MODEL["driverFaultPct"]}%
+      ущерба. Базовый сценарий предполагает снижение этих потерь на {MODEL["baseReductionPct"]}%. Для прогноза по парку выделите
       такие ДТП из общего числа и сравните данные до и после внедрения с учётом пробега и охвата.
     * <span id="just-insurance"></span>**Страхование.** Скидка выключена, при включении по умолчанию действует
       с 13-го месяца. Процент и дату пролонгации возьмите из предложения страховщика.
