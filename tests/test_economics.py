@@ -117,6 +117,17 @@ class ApplicationTest(unittest.TestCase):
             self.assertFalse(self.app.exception)
         self.assertTrue(self.pdf.called)
 
+    def test_quick_caption_distinguishes_annual_inputs_from_effect_period(self):
+        self.app.run()
+        for months, label in [(36, "36 месяцев"), (1, "1 месяц"), (24, "24 месяца"), (111, "111 месяцев")]:
+            if months != 36:
+                self.app.number_input(key="scenario_widget_video_horizon").set_value(months).run()
+            self.assertFalse(self.app.exception)
+            caption = next(c.value for c in self.app.caption if c.value.startswith("Экспресс-диагностика"))
+            text = " ".join(caption.split())
+            self.assertIn("за последние 12 месяцев", text)
+            self.assertIn(f"чистый эффект за {label}.", text)
+
     def test_transfer_quick(self):
         self.app.run()
         self.assertEqual(self.app.slider(key="scenario_widget_driver_fault_pct").value, 80)

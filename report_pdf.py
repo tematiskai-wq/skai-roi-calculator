@@ -208,7 +208,8 @@ def render_quick_pdf(case, cases, currency, breakdown, share, threshold, damage_
                 "В базовом сценарии затраты покрываются. Проверьте достижимость порога на пилоте.")
     story = [
         paragraph("Окупится ли видеоаналитика?", size=22, after=6),
-        paragraph(f"Экспресс-диагностика · {case.vehicles} ТС · {case.months} мес. · Годовая оценка потерь", color=MUTED, after=10),
+        paragraph(f"Экспресс-диагностика · {case.vehicles} ТС · Данные о ДТП за 12 месяцев · "
+                  f"Чистый эффект за {case.months} мес.", color=MUTED, after=10),
         paragraph(damage_basis, color=MUTED, size=8, after=6),
         paragraph(f"{breakdown} "
                   f"Доля ущерба по вине водителей — {share}%. База для снижения — {amount(case.annual_exposure)} в год.",

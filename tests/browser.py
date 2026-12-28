@@ -329,6 +329,7 @@ def manager(page, folder):
     handout = folder / "express.pdf"
     save.value.save_as(handout)
     text = subprocess.check_output(["pdftotext", "-layout", handout, "-"]).decode()
+    assert "Данные о ДТП за 12 месяцев · Чистый эффект за 36 мес." in " ".join(text.split())
     assert "45,9%" in text and "5 403 869" in text and text.count("\f") == 1
     assert "153 572" in text and "201 675" in text and "На старте" not in text
     assert "433 187" in text and "859 259" in text

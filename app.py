@@ -953,6 +953,18 @@ def remember_mix():
     scenario.update({f"quick_part_{name}": qty for name, qty in weights.items()})
 
 
+def format_months(count):
+    if 11 <= count % 100 <= 14:
+        unit = "месяцев"
+    elif count % 10 == 1:
+        unit = "месяц"
+    elif 2 <= count % 10 <= 4:
+        unit = "месяца"
+    else:
+        unit = "месяцев"
+    return f"{count} {unit}"
+
+
 def quick_view():
     st.sidebar.button("Экспресс-диагностика", type="primary", icon=":material/speed:", width="stretch")
     if st.sidebar.button("Мастер · 5 шагов", icon=":material/checklist:", width="stretch"):
@@ -962,7 +974,7 @@ def quick_view():
     title, download = st.columns([3, 1], vertical_alignment="center")
     title.title("Окупится ли видеоаналитика?")
     export = download.container(horizontal=True, horizontal_alignment="right")
-    st.caption("Экспресс-диагностика · Оценка за 12 месяцев. Замените примеры данными своего парка.")
+    intro = st.empty()
     inputs, results = st.columns([1, 1.9], gap="medium")
     card = inputs.container(key="skai-card-quick")
     currency = scenario_widget(card.radio, "Валюта", "currency", horizontal=True)
@@ -982,7 +994,7 @@ def quick_view():
     if "quick_count" in scenario:
         modeled = round(modeled * scenario["quick_count"] / expected)
     unit_rub = scenario.get("quick_unit_damage", modeled / qty)
-    damage = scenario_widget(card.number_input, f"Прямой ущерб после страховки, {unit}", "quick_damage",
+    damage = scenario_widget(card.number_input, f"Годовой прямой ущерб за вычетом страховых выплат, {unit}", "quick_damage",
                              qty * unit_rub, step=10000.0, format="%.0f",
                              help="Введите сумму за весь парк, чтобы зафиксировать её при изменении числа ТС.")
     display_values = [f"{damage:.0f}"]
@@ -1049,7 +1061,13 @@ def quick_view():
     st.html(grouped_input_style(display_values))
     combined = damage + indirect + severe
     share = scenario_widget(card.slider, "Доля ущерба по вине водителей, %", "driver_fault_pct", min_value=0, max_value=100)
-    months = scenario_widget(card.number_input, "Горизонт, мес.", "video_horizon", 36, min_value=1, max_value=120)
+    months = scenario_widget(card.number_input, "Период расчёта эффекта, мес.", "video_horizon", 36,
+                             min_value=1, max_value=120,
+                             help="Из экономии от снижения потерь вычитаем затраты на видеоаналитику за тот же период.")
+    intro.caption(
+        "Экспресс-диагностика · Введите данные о ДТП в вашем парке за последние 12 месяцев. "
+        f"Калькулятор оценит чистый эффект за {format_months(months)}."
+    )
     with card.expander("Сценарии снижения потерь"):
         base = scenario_widget(st.slider, "Базовое снижение, %", "v_eff_acc", min_value=0, max_value=100)
         st.caption("Снижение потерь меняет срок окупаемости и чистый эффект. Порог зависит от затрат, потерь по вине водителей и горизонта.")
@@ -1709,7 +1727,7 @@ performance_tiles = (
         note=payback_note, anchor="meth-payback", status=payback_status,
     ),
     result_tile(
-        f"ROI за {horizon} месяцев", roi_label, note=f"Накопленный эффект: {fmt(project_net)} {curr_symbol}",
+        f"ROI за {format_months(horizon)}", roi_label, note=f"Накопленный эффект: {fmt(project_net)} {curr_symbol}",
         status=outcome_status(roi),
     ),
 )
@@ -2180,7 +2198,7 @@ fig_line.update_layout(
 payback_section.plotly_chart(fig_line, width="stretch")
 
 if total_savings_by_module:
-    payback_section.markdown(f"#### Чистый эффект по продуктам за {horizon} месяцев")
+    payback_section.markdown(f"#### Чистый эффект по продуктам за {format_months(horizon)}")
     effect_column = f"Чистый эффект за {horizon} мес. ({curr_symbol})"
     effects = pd.DataFrame(total_savings_by_module.items(), columns=["Продукт", effect_column])
     effects["Результат"] = np.where(effects[effect_column] < 0, "Убыток", "Чистый эффект")
@@ -2308,7 +2326,7 @@ report_snapshot = {
         *investment_summary,
         (monthly_saving_label, f"{fmt(net_monthly_benefit)} {curr_symbol}", outcome_status(net_monthly_benefit)),
         ("Окупаемость", payback_value, payback_status),
-        (f"ROI за {horizon} месяцев", roi_label, outcome_status(roi)),
+        (f"ROI за {format_months(horizon)}", roi_label, outcome_status(roi)),
         ("Накопленный эффект", f"{fmt(project_net)} {curr_symbol}", outcome_status(project_net)),
     ],
     "takeaways": report_takeaways,
