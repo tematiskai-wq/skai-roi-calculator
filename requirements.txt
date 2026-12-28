@@ -1,7 +1,10 @@
+# Application and charts
 streamlit>=1.55,<2
 pandas
 numpy
 plotly
+
+# PDF reports and SVG logo
 reportlab>=4.2,<5
 # Keep vector PDF rendering independent of the Cairo build dependency introduced in 1.6.
 svglib>=1.5.1,<1.6
